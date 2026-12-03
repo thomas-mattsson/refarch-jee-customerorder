@@ -84,14 +84,8 @@ public class CustomerOrderResource {
 	@Consumes(MediaType.APPLICATION_JSON)
 	public Response updateAddress(Address address)
 	{
-		try {
-			customerOrderServices.updateAddress(address);
-			return Response.noContent().build();
-		} catch (CustomerDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
-		} catch (Exception e) {
-			throw new WebApplicationException();
-		}
+		try { customerOrderServices.updateAddress(address); } catch (Exception e) { throw failure(e); }
+		return Response.noContent().build();
 	}
 	
 	@POST
@@ -241,51 +235,13 @@ public class CustomerOrderResource {
 			
 			if(customer instanceof BusinessCustomer)
 			{
-				data.put("type","business");
-				data.put("label","Business Customer");
-				
-				JSONObject desc = new JSONObject();
-				desc.put("name", "description");
-				desc.put("label", "Description");
-				desc.put("type", "text");
-				groups.add(desc);
-				
-				JSONObject bp = new JSONObject();
-				bp.put("name", "businessPartner");
-				bp.put("label", "Business Partner");
-				bp.put("type", "string");
-				bp.put("readonly", "true");
-				groups.add(bp);
-				
-				JSONObject vd = new JSONObject();
-				vd.put("name", "volumeDiscount");
-				vd.put("label", "Volume Discount");
-				vd.put("type", "string");
-				vd.put("readonly", "true");
-				groups.add(vd);
-				
+				addBusinessFields(data, groups);
 			}
 			else
 			{
-				data.put("type","residential");
-				data.put("label","Residential Customer");
-				
-				JSONObject freq = new JSONObject();
-				freq.put("name", "frequentCustomer");
-				freq.put("label", "Frequent Customer");
-				freq.put("type", "string");
-				freq.put("readonly", "true");
-				groups.add(freq);
-				
-				JSONObject hs = new JSONObject();
-				hs.put("name", "householdSize");
-				hs.put("label", "Household Size");
-				hs.put("type", "number");
-				hs.put("constraints", "{min:1,max:10,places:0}");
-				hs.put("required", "true");
-				groups.add(hs);
-				
+				addResidentialFields(data, groups);
 			}
+			addAddressFields(groups);
 			data.put("formData",groups);
 			return Response.ok(data).build();
 		}
@@ -297,6 +253,81 @@ public class CustomerOrderResource {
 		}
 	}
 	
+	private void addBusinessFields(JSONObject data, JSONArray groups)
+	{
+		data.put("type","business");
+		data.put("label","Business Customer");
+		
+		JSONObject desc = new JSONObject();
+		desc.put("name", "description");
+		desc.put("label", "Description");
+		desc.put("type", "text");
+		groups.add(desc);
+		
+		JSONObject bp = new JSONObject();
+		bp.put("name", "businessPartner");
+		bp.put("label", "Business Partner");
+		bp.put("type", "string");
+		bp.put("readonly", "true");
+		groups.add(bp);
+		
+		JSONObject vd = new JSONObject();
+		vd.put("name", "volumeDiscount");
+		vd.put("label", "Volume Discount");
+		vd.put("type", "string");
+		vd.put("readonly", "true");
+		groups.add(vd);
+	}
+
+	private void addResidentialFields(JSONObject data, JSONArray groups)
+	{
+		data.put("type","residential");
+		data.put("label","Residential Customer");
+		
+		JSONObject freq = new JSONObject();
+		freq.put("name", "frequentCustomer");
+		freq.put("label", "Frequent Customer");
+		freq.put("type", "string");
+		freq.put("readonly", "true");
+		groups.add(freq);
+		
+		JSONObject hs = new JSONObject();
+		hs.put("name", "householdSize");
+		hs.put("label", "Household Size");
+		hs.put("type", "number");
+		hs.put("constraints", "{min:1,max:10,places:0}");
+		hs.put("required", "true");
+		groups.add(hs);
+	}
+
+	private void addAddressFields(JSONArray groups)
+	{
+		groups.add(addressField("addressLine1", "Address Line 1", true));
+		groups.add(addressField("addressLine2", "Address Line 2", false));
+		groups.add(addressField("city", "City", true));
+		groups.add(addressField("state", "State", false));
+		groups.add(addressField("country", "Country", true));
+		groups.add(addressField("zip", "Zip", true));
+	}
+
+	private JSONObject addressField(String name, String label, boolean required)
+	{
+		JSONObject field = new JSONObject();
+		field.put("name", name);
+		field.put("label", label);
+		field.put("type", "text");
+		if(required) field.put("required", "true");
+		return field;
+	}
+
+	private WebApplicationException failure(Exception e)
+	{
+		if(e instanceof CustomerDoesNotExistException) return new WebApplicationException(Status.NOT_FOUND);
+		if(e instanceof IllegalArgumentException)
+			return new WebApplicationException(Response.status(Status.BAD_REQUEST).entity(e.getMessage()).build());
+		return new WebApplicationException();
+	}
+	
 	@POST
 	@Path("/Info")
 	@Consumes(MediaType.APPLICATION_JSON)
@@ -304,13 +335,10 @@ public class CustomerOrderResource {
 	{
 		try {
 			customerOrderServices.updateInfo(info);
-			return Response.noContent().build();
-		} catch (CustomerDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
 		} catch (Exception e) {
-			throw new WebApplicationException();
+			throw failure(e);
 		}
-		
+		return Response.noContent().build();
 	}
 
 }
