@@ -135,34 +135,49 @@ public class CustomerOrderResource {
 		
 	}
 	
+	private WebApplicationException orderFailure(Exception e)
+	{
+		if (e instanceof CustomerDoesNotExistException || e instanceof ProductDoesNotExistException)
+			return new WebApplicationException(Status.NOT_FOUND);
+		if (e instanceof InvalidQuantityException) return new WebApplicationException(Status.BAD_REQUEST);
+		if (e instanceof OrderModifiedException) return new WebApplicationException(Status.PRECONDITION_FAILED);
+		return new WebApplicationException(e);
+	}
+
+	private static Long parseQuantity(String param)
+	{
+		if (param == null) return null;
+		try {
+			long quantity = Long.parseLong(param.trim());
+			if (quantity > 0) return quantity;
+		} catch (NumberFormatException e) {
+			// answered with 400 below
+		}
+		throw new WebApplicationException(Status.BAD_REQUEST);
+	}
+
+	public Response removeLineItem(int productId, HttpHeaders headers)
+	{
+		return removeLineItem(productId, headers, null);
+	}
+
 	@DELETE
 	@Path("/OpenOrder/LineItem/{productId}")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response removeLineItem(@PathParam(value="productId") int productId,@Context HttpHeaders headers)
+	public Response removeLineItem(@PathParam(value="productId") int productId,@Context HttpHeaders headers,
+			@QueryParam("quantity") String quantityParam)
 	{
+		Long quantity = parseQuantity(quantityParam);
 		try {
 			List<String> matchHeaders = headers.getRequestHeader("If-Match");
-			if((matchHeaders != null) && (matchHeaders.size()>0))
-			{
-				Order openOrder = customerOrderServices.removeLineItem(productId,new Long(matchHeaders.get(0)));
-				return Response.ok(openOrder).header("ETag", openOrder.getVersion()).build();	
-			}
-			else
-			{
-				return Response.status(Status.PRECONDITION_FAILED).build();
-			}
-		} 
-		catch (CustomerDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
-		} catch (ProductDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
-		} catch (OrderModifiedException e) {
-			throw new WebApplicationException(Status.PRECONDITION_FAILED);
-		} 
-		catch (Exception e) {
-			throw new WebApplicationException(e);
+			if (matchHeaders == null || matchHeaders.isEmpty()) return Response.status(Status.PRECONDITION_FAILED).build();
+			Long version = new Long(matchHeaders.get(0));
+			Order openOrder = quantity == null ? customerOrderServices.removeLineItem(productId, version)
+					: customerOrderServices.removeLineItem(productId, version, quantity);
+			return Response.ok(openOrder).header("ETag", openOrder.getVersion()).build();
+		} catch (Exception e) {
+			throw orderFailure(e);
 		}
-		
 	}
 	
 	@POST
@@ -182,14 +197,8 @@ public class CustomerOrderResource {
 				return Response.status(Status.PRECONDITION_FAILED).build();
 			}
 		}
-		catch (CustomerDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
-		} 
-		catch (OrderModifiedException e) {
-			throw new WebApplicationException(Status.PRECONDITION_FAILED);
-		} 
 		catch (Exception e) {
-			throw new WebApplicationException(e);
+			throw orderFailure(e);
 		}
 	}
 	

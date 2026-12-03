@@ -53,6 +53,13 @@ public interface CustomerOrderServices {
 	public Order addLineItem(LineItem lineItem) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, GeneralPersistenceException, InvalidQuantityException, OrderModifiedException; 
 
 	public Order removeLineItem(int productId,long version ) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException;
+
+	/**
+	 * Removes the given number of units of a product from the open order. The line item stays with the reduced
+	 * quantity if the quantity is smaller than its quantity, otherwise it is removed.
+	 * @throws InvalidQuantityException if the quantity is 0 or less
+	 */
+	public Order removeLineItem(int productId,long version,long quantity) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, InvalidQuantityException, OrderModifiedException;
 	/**
 	 * @param customerId
 	 * @throws CustomerDoesNotExistException
@@ -60,7 +67,7 @@ public interface CustomerOrderServices {
 	 * @throws NoLineItemsException
 	 * @throws GeneralPersistenceException
 	 */
-	public void submit(long version) throws CustomerDoesNotExistException, OrderNotOpenException, NoLineItemsException, GeneralPersistenceException,OrderModifiedException ;
+	public void submit(long version) throws CustomerDoesNotExistException, OrderNotOpenException, NoLineItemsException, GeneralPersistenceException, InvalidQuantityException, OrderModifiedException ;
 
 	public Set<Order> loadCustomerHistory()throws CustomerDoesNotExistException,GeneralPersistenceException;
 	

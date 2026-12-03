@@ -63,6 +63,7 @@ public class CustomerOrderServicesImplTest {
         when(em.createQuery(anyString())).thenReturn(query);
         customer = new ResidentialCustomer();
         customer.setUser("bob");
+        customer.setAddress(validAddress());
         when(query.getSingleResult()).thenReturn(customer);
     }
 
@@ -365,7 +366,8 @@ public class CustomerOrderServicesImplTest {
     @Test
     public void submitMarksTheOrderSubmittedAndClosesTheOpenOrder() throws Exception {
         Order order = openOrder(3);
-        lineItemIn(order, 1, 1, "1");
+        order.setTotal(new BigDecimal("10.00"));
+        lineItemIn(order, 1, 1, "10.00");
         Date before = new Date();
 
         service.submit(3);
@@ -379,6 +381,7 @@ public class CustomerOrderServicesImplTest {
     private Order setupBusinessOrder(String volumeDiscount, String total) {
         BusinessCustomer business = new BusinessCustomer();
         business.setUser("bob");
+        business.setAddress(validAddress());
         business.setVolumeDiscount(volumeDiscount);
         when(query.getSingleResult()).thenReturn(business);
         Order order = new Order();
@@ -454,6 +457,83 @@ public class CustomerOrderServicesImplTest {
         assertEquals(new BigDecimal("100.00"), order.getTotal());
     }
 
+    // ------------------------------------------------------------------------- submit minimum and address
+
+    private Order orderWithTotal(String total) {
+        Order order = openOrder(3);
+        order.setTotal(new BigDecimal(total));
+        lineItemIn(order, 1, 1, total);
+        return order;
+    }
+
+    private void assertSubmitRejected(Order order, String messagePart) throws Exception {
+        try {
+            service.submit(3);
+            fail();
+        } catch (InvalidQuantityException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains(messagePart));
+            assertEquals(Order.Status.OPEN, order.getStatus());
+            assertSame(order, customer.getOpenOrder());
+            assertNull(order.getSubmittedTime());
+        }
+    }
+
+    @Test
+    public void submitRejectsAnOrderBelowTheMinimumTotal() throws Exception {
+        Order order = orderWithTotal("9.99");
+        assertSubmitRejected(order, "minimum");
+        assertEquals(new BigDecimal("9.99"), order.getTotal());
+    }
+
+    @Test
+    public void submitAcceptsAnOrderWithExactlyTheMinimumTotal() throws Exception {
+        Order order = orderWithTotal("10.00");
+        service.submit(3);
+        assertEquals(Order.Status.SUBMITTED, order.getStatus());
+    }
+
+    @Test
+    public void submitRejectsACustomerWithoutAnAddress() throws Exception {
+        customer.setAddress(null);
+        Order order = orderWithTotal("10.00");
+        assertSubmitRejected(order, "address");
+    }
+
+    @Test
+    public void submitReportsTheMinimumValueWhenBothRulesApply() throws Exception {
+        customer.setAddress(null);
+        Order order = orderWithTotal("5.00");
+        assertSubmitRejected(order, "minimum");
+    }
+
+    @Test
+    public void submitChecksTheExistingRulesBeforeTheNewOnes() throws Exception {
+        customer.setAddress(null);
+        Order order = openOrder(3);
+        order.setTotal(BigDecimal.ZERO);
+        try {
+            service.submit(3);
+            fail();
+        } catch (NoLineItemsException expected) {
+            // expected: no line items is reported before the minimum value
+        }
+        order.setVersion(4);
+        try {
+            service.submit(3);
+            fail();
+        } catch (OrderModifiedException expected) {
+            // expected: the version is checked before the minimum value
+        }
+    }
+
+    @Test
+    public void submitDoesNotDiscountAnOrderThatIsRejected() throws Exception {
+        customer.setFrequentCustomer("Y");
+        Order order = orderWithTotal("9.99");
+        assertSubmitRejected(order, "minimum");
+        assertEquals(new BigDecimal("9.99"), order.getTotal());
+    }
+
     // ------------------------------------------------------------------------------- removeLineItem
 
     @Test(expected = ProductDoesNotExistException.class)
@@ -512,6 +592,76 @@ public class CustomerOrderServicesImplTest {
         assertEquals(1, result.getLineitems().size());
         assertTrue(result.getLineitems().contains(second));
         verify(em).remove(first);
+    }
+
+    // ------------------------------------------------------------------ removeLineItem with quantity
+
+    @Test
+    public void removeLineItemWithASmallerQuantityReducesQuantityAndAmountAndKeepsTheLine() throws Exception {
+        product(1, "2.50");
+        Order order = openOrder(2);
+        LineItem item = lineItemIn(order, 1, 5, "12.50");
+
+        Order result = service.removeLineItem(1, 2, 2);
+
+        assertSame(order, result);
+        assertEquals(1, result.getLineitems().size());
+        assertEquals(3, item.getQuantity());
+        assertEquals(new BigDecimal("7.50"), item.getAmount());
+        verify(em, never()).remove(any());
+    }
+
+    @Test
+    public void removeLineItemWithTheSameOrALargerQuantityRemovesTheLine() throws Exception {
+        product(1, "2.50");
+        product(2, "1");
+        Order order = openOrder(2);
+        LineItem first = lineItemIn(order, 1, 5, "12.50");
+        LineItem second = lineItemIn(order, 2, 3, "3");
+
+        service.removeLineItem(1, 2, 5);
+        service.removeLineItem(2, 2, 9);
+
+        assertEquals(0, order.getLineitems().size());
+        verify(em).remove(first);
+        verify(em).remove(second);
+    }
+
+    @Test
+    public void removeLineItemWithAQuantityOfZeroOrLessIsRejectedAndChangesNothing() throws Exception {
+        product(1, "2.50");
+        Order order = openOrder(2);
+        LineItem item = lineItemIn(order, 1, 5, "12.50");
+        for (long quantity : new long[] {0, -1}) {
+            try {
+                service.removeLineItem(1, 2, quantity);
+                fail();
+            } catch (InvalidQuantityException expected) {
+                assertEquals(5, item.getQuantity());
+                assertEquals(1, order.getLineitems().size());
+            }
+        }
+        verify(em, never()).remove(any());
+    }
+
+    @Test
+    public void removeLineItemWithAQuantityStillChecksVersionAndLine() throws Exception {
+        product(1, "1");
+        product(2, "1");
+        Order order = openOrder(2);
+        lineItemIn(order, 2, 5, "5");
+        try {
+            service.removeLineItem(1, 1, 1);
+            fail();
+        } catch (OrderModifiedException expected) {
+            // expected
+        }
+        try {
+            service.removeLineItem(1, 2, 1);
+            fail();
+        } catch (NoLineItemsException expected) {
+            // expected
+        }
     }
 
     // ------------------------------------------------------------------ customer, history, updates

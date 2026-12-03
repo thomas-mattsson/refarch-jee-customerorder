@@ -41,6 +41,7 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 
 	private static final long MAX_LINE_ITEM_QUANTITY = 100;
 	private static final long MAX_ORDER_QUANTITY = 500;
+	private static final BigDecimal MIN_ORDER_TOTAL = new BigDecimal("10.00");
 	
 	public Order addLineItem(LineItem newLineItem)
 			throws CustomerDoesNotExistException, OrderNotOpenException,
@@ -128,27 +129,27 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		return newOrder;
 	}
 
+	private void checkOpenOrder(Order order, long version) throws OrderNotOpenException, OrderModifiedException {
+		if(order == null || order.getStatus() != Order.Status.OPEN) throw new OrderNotOpenException();
+		checkVersion(order, version);
+	}
+
+	private void checkSubmitRules(AbstractCustomer customer, Order order) throws InvalidQuantityException {
+		BigDecimal total = order.getTotal();
+		if(total == null || total.compareTo(MIN_ORDER_TOTAL) < 0)
+			throw new InvalidQuantityException("order total " + total + " is less than the minimum of " + MIN_ORDER_TOTAL);
+		if(customer.getAddress() == null)
+			throw new InvalidQuantityException("customer has no address");
+	}
+
 	public void submit(long version) throws CustomerDoesNotExistException,
-			OrderNotOpenException, NoLineItemsException,GeneralPersistenceException, OrderModifiedException {
+			OrderNotOpenException, NoLineItemsException,GeneralPersistenceException, InvalidQuantityException, OrderModifiedException {
 		AbstractCustomer customer = loadCustomer();
 		Order existingOpenOrder = customer.getOpenOrder();
-		if(existingOpenOrder == null || existingOpenOrder.getStatus() != Order.Status.OPEN)
-		{
-			throw new OrderNotOpenException();
-		}
-		else
-		{
-			if(existingOpenOrder.getVersion() != version)
-			{
-				throw new OrderModifiedException();
-			}
-			else
-			{
-				existingOpenOrder.setVersion(version);
-			}
-		}
+		checkOpenOrder(existingOpenOrder, version);
 		if(existingOpenOrder.getLineitems() == null || existingOpenOrder.getLineitems().size() <= 0 )
 			throw new NoLineItemsException();
+		checkSubmitRules(customer, existingOpenOrder);
 		
 		applyDiscount(customer, existingOpenOrder);
 		existingOpenOrder.setStatus(Order.Status.SUBMITTED);
@@ -173,31 +174,31 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	
 
 	public Order removeLineItem(int productId,long version) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException {
+		return removeQuantity(productId, version, Long.MAX_VALUE);
+	}
+
+	public Order removeLineItem(int productId,long version,long quantity) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, InvalidQuantityException, OrderModifiedException {
+		if(quantity <= 0) throw new InvalidQuantityException();
+		return removeQuantity(productId, version, quantity);
+	}
+
+	private Order removeQuantity(int productId,long version,long quantity) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException {
 		Product product = em.find(Product.class,productId);
 		if(product == null) throw new ProductDoesNotExistException();
 		
-		AbstractCustomer customer = loadCustomer();
-		Order existingOpenOrder = customer.getOpenOrder();
-		if(existingOpenOrder == null || existingOpenOrder.getStatus() != Order.Status.OPEN)
-		{
-			throw new OrderNotOpenException();
-		}
-		else
-		{
-			if(existingOpenOrder.getVersion() != version)
-			{
-				throw new OrderModifiedException();
-			}
-			else
-			{
-				existingOpenOrder.setVersion(version);
-			}
-		}
+		Order existingOpenOrder = loadCustomer().getOpenOrder();
+		checkOpenOrder(existingOpenOrder, version);
 		Set<LineItem> lineItems = existingOpenOrder.getLineitems();
 		for(LineItem lineItem:lineItems)
 		{
 			if(lineItem.getProductId() == productId)
 			{
+				if(quantity < lineItem.getQuantity())
+				{
+					lineItem.setQuantity(lineItem.getQuantity() - quantity);
+					lineItem.setAmount(lineItem.getAmount().subtract(product.getPrice().multiply(new BigDecimal(quantity))));
+					return existingOpenOrder;
+				}
 				lineItems.remove(lineItem);
 				existingOpenOrder.setLineitems(lineItems);
 				em.remove(lineItem);
