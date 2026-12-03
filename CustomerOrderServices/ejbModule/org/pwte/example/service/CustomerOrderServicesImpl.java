@@ -39,6 +39,9 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	
 	@Resource SessionContext ctx;
 	
+	static final long MAX_QUANTITY_PER_LINE_ITEM = 100;
+	static final long MAX_QUANTITY_PER_ORDER = 500;
+	
 	public Order addLineItem(LineItem newLineItem)
 			throws CustomerDoesNotExistException, OrderNotOpenException,
 			ProductDoesNotExistException,GeneralPersistenceException, InvalidQuantityException, OrderModifiedException {
@@ -50,21 +53,36 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		if(product == null) throw new ProductDoesNotExistException();
 		AbstractCustomer customer = loadCustomer();
 		Order existingOpenOrder = customer.getOpenOrder();
-		if(existingOpenOrder == null)
-		{
-			existingOpenOrder = openOrder();
-		}
-		else
+		if(existingOpenOrder != null)
 		{
 			if(existingOpenOrder.getVersion() != newLineItem.getVersion())
 			{
 				System.out.println("Version not equal: " + existingOpenOrder.getVersion() + "---"+ newLineItem.getVersion());
 				throw new OrderModifiedException();
 			}
-			else
+		}
+		
+		// Maximum quantities; checked before anything is changed or an order is opened.
+		long quantityOfProduct = quantity;
+		long quantityInOrder = quantity;
+		if(existingOpenOrder != null && existingOpenOrder.getLineitems() != null)
+		{
+			for(LineItem lineItem:existingOpenOrder.getLineitems())
 			{
-				existingOpenOrder.setVersion(newLineItem.getVersion());
+				quantityInOrder += lineItem.getQuantity();
+				if(lineItem.getProductId() == productId) quantityOfProduct += lineItem.getQuantity();
 			}
+		}
+		if(quantityOfProduct > MAX_QUANTITY_PER_LINE_ITEM) throw new InvalidQuantityException();
+		if(quantityInOrder > MAX_QUANTITY_PER_ORDER) throw new InvalidQuantityException();
+		
+		if(existingOpenOrder == null)
+		{
+			existingOpenOrder = openOrder();
+		}
+		else
+		{
+			existingOpenOrder.setVersion(newLineItem.getVersion());
 		}
 		BigDecimal amount = product.getPrice().multiply(new BigDecimal(quantity));
 		Set<LineItem> lineItems = existingOpenOrder.getLineitems();
