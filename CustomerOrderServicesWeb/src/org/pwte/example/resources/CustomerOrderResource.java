@@ -1,9 +1,13 @@
 package org.pwte.example.resources;
 
+import java.math.BigDecimal;
 import java.net.URI;
+import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 
@@ -19,6 +23,7 @@ import javax.ws.rs.PUT;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
+import javax.ws.rs.QueryParam;
 import javax.ws.rs.WebApplicationException;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.HttpHeaders;
@@ -186,19 +191,23 @@ public class CustomerOrderResource {
 	@GET
 	@Path("/Orders")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response getOrderHistory(@Context HttpHeaders headers)
+	public Response getOrderHistory(@Context HttpHeaders headers,
+			@QueryParam("status") String statusParam,
+			@QueryParam("minTotal") String minTotalParam,
+			@QueryParam("since") String sinceParam)
 	{
 		try {
 			Date lastModified = customerOrderServices.getOrderHistoryLastUpdatedTime();
 			List<String> matchHeaders = headers.getRequestHeader("If-Modified-Since");
-			
+
 			if((matchHeaders != null) && (matchHeaders.size()>0))
 			{
 				SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
 				Date headerDate = dateFormat.parse(matchHeaders.get(0));
 				if(headerDate.getTime() < lastModified.getTime())
 				{
-					Set<Order> orders = customerOrderServices.loadCustomerHistory();
+					Set<Order> orders = filterOrders(customerOrderServices.loadCustomerHistory(),
+							statusParam, minTotalParam, sinceParam);
 					return Response.ok(orders).lastModified(lastModified).build();
 				}
 				else
@@ -208,15 +217,65 @@ public class CustomerOrderResource {
 			}
 			else
 			{
-				Set<Order> orders = customerOrderServices.loadCustomerHistory();
+				Set<Order> orders = filterOrders(customerOrderServices.loadCustomerHistory(),
+						statusParam, minTotalParam, sinceParam);
 				return Response.ok(orders).lastModified(lastModified).build();
 			}
-			
+
+		} catch (WebApplicationException e) {
+			throw e;
 		} catch (CustomerDoesNotExistException e) {
 			throw new WebApplicationException(Status.NOT_FOUND);
 		} catch (Exception e) {
 			throw new WebApplicationException();
 		}
+	}
+
+	private static Order.Status parseStatusFilter(String param) {
+		if (param == null) return null;
+		try {
+			return Order.Status.valueOf(param.toUpperCase());
+		} catch (IllegalArgumentException e) {
+			throw new WebApplicationException(Status.BAD_REQUEST);
+		}
+	}
+
+	private static BigDecimal parseMinTotal(String param) {
+		if (param == null) return null;
+		try {
+			return new BigDecimal(param);
+		} catch (NumberFormatException e) {
+			throw new WebApplicationException(Status.BAD_REQUEST);
+		}
+	}
+
+	private static Date parseSinceDate(String param) {
+		if (param == null) return null;
+		try {
+			return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS").parse(param);
+		} catch (ParseException e) {
+			throw new WebApplicationException(Status.BAD_REQUEST);
+		}
+	}
+
+	private static boolean orderMatches(Order o, Order.Status status, BigDecimal minTotal, Date since) {
+		if (status != null && status != o.getStatus()) return false;
+		if (minTotal != null && (o.getTotal() == null || o.getTotal().compareTo(minTotal) < 0)) return false;
+		if (since != null && (o.getSubmittedTime() == null || o.getSubmittedTime().before(since))) return false;
+		return true;
+	}
+
+	private Set<Order> filterOrders(Set<Order> orders, String statusParam,
+			String minTotalParam, String sinceParam) {
+		Order.Status status = parseStatusFilter(statusParam);
+		BigDecimal minTotal = parseMinTotal(minTotalParam);
+		Date since = parseSinceDate(sinceParam);
+		if (status == null && minTotal == null && since == null) return orders;
+		Set<Order> result = new HashSet<Order>();
+		for (Order o : orders) {
+			if (orderMatches(o, status, minTotal, since)) result.add(o);
+		}
+		return result;
 	}
 
 	@GET

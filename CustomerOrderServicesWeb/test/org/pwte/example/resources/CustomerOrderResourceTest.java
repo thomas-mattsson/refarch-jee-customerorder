@@ -297,7 +297,7 @@ public class CustomerOrderResourceTest {
         when(services.loadCustomerHistory()).thenReturn(orders);
         header("If-Modified-Since", null);
 
-        Response response = resource.getOrderHistory(headers);
+        Response response = resource.getOrderHistory(headers, null, null, null);
 
         assertEquals(200, response.getStatus());
         assertSame(orders, response.getEntity());
@@ -310,7 +310,7 @@ public class CustomerOrderResourceTest {
         when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
         when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>());
         header("If-Modified-Since", formatted(last.getTime() - 5000));
-        assertEquals(200, resource.getOrderHistory(headers).getStatus());
+        assertEquals(200, resource.getOrderHistory(headers, null, null, null).getStatus());
     }
 
     @Test
@@ -319,7 +319,7 @@ public class CustomerOrderResourceTest {
         when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
         for (long client : new long[] {last.getTime(), last.getTime() + 5000}) {
             header("If-Modified-Since", formatted(client));
-            assertEquals(304, resource.getOrderHistory(headers).getStatus());
+            assertEquals(304, resource.getOrderHistory(headers, null, null, null).getStatus());
         }
         verify(services, never()).loadCustomerHistory();
     }
@@ -330,25 +330,192 @@ public class CustomerOrderResourceTest {
         when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date());
         doThrow(new CustomerDoesNotExistException()).when(services).loadCustomerHistory();
         try {
-            resource.getOrderHistory(headers);
+            resource.getOrderHistory(headers, null, null, null);
             fail();
         } catch (WebApplicationException e) {
             assertEquals(404, statusOf(e));
         }
         doThrow(new GeneralPersistenceException()).when(services).loadCustomerHistory();
         try {
-            resource.getOrderHistory(headers);
+            resource.getOrderHistory(headers, null, null, null);
             fail();
         } catch (WebApplicationException e) {
             assertEquals(500, statusOf(e));
         }
         header("If-Modified-Since", "not a date");
         try {
-            resource.getOrderHistory(headers);
+            resource.getOrderHistory(headers, null, null, null);
             fail();
         } catch (WebApplicationException e) {
             assertEquals(500, statusOf(e));
         }
+    }
+
+    // --------------------------------------------------------------------- getOrderHistory filters
+
+    private Order orderWith(Order.Status status, String total, String submittedTime) throws Exception {
+        Order o = new Order();
+        o.setStatus(status);
+        if (total != null) o.setTotal(new java.math.BigDecimal(total));
+        if (submittedTime != null)
+            o.setSubmittedTime(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS").parse(submittedTime));
+        return o;
+    }
+
+    private Set<Order> historyOf(Order... orders) {
+        Set<Order> s = new HashSet<Order>(Arrays.asList(orders));
+        return s;
+    }
+
+    private Response getHistory(String status, String minTotal, String since) throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        header("If-Modified-Since", null);
+        return resource.getOrderHistory(headers, status, minTotal, since);
+    }
+
+    @Test
+    public void filterByStatusReturnsOnlyOrdersWithThatStatus() throws Exception {
+        Order open = orderWith(Order.Status.OPEN, "10.00", null);
+        Order submitted = orderWith(Order.Status.SUBMITTED, "20.00", "2024-01-15 10:00:00.000");
+        when(services.loadCustomerHistory()).thenReturn(historyOf(open, submitted));
+
+        Response response = getHistory("OPEN", null, null);
+
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(open));
+    }
+
+    @Test
+    public void filterByStatusIsCaseInsensitive() throws Exception {
+        Order closed = orderWith(Order.Status.CLOSED, null, null);
+        when(services.loadCustomerHistory()).thenReturn(historyOf(closed));
+
+        assertEquals(200, getHistory("closed", null, null).getStatus());
+        assertEquals(200, getHistory("Closed", null, null).getStatus());
+        assertEquals(200, getHistory("CLOSED", null, null).getStatus());
+    }
+
+    @Test
+    public void filterByStatusWithUnknownValueReturns400() throws Exception {
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>());
+        try {
+            getHistory("UNKNOWN", null, null);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void filterByMinTotalReturnsOnlyOrdersAtOrAboveTheThreshold() throws Exception {
+        Order cheap = orderWith(Order.Status.OPEN, "5.00", null);
+        Order expensive = orderWith(Order.Status.OPEN, "100.00", null);
+        when(services.loadCustomerHistory()).thenReturn(historyOf(cheap, expensive));
+
+        Response response = getHistory(null, "50.00", null);
+
+        @SuppressWarnings("unchecked")
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(expensive));
+    }
+
+    @Test
+    public void filterByMinTotalIncludesOrdersEqualToTheThreshold() throws Exception {
+        Order exact = orderWith(Order.Status.OPEN, "50.00", null);
+        when(services.loadCustomerHistory()).thenReturn(historyOf(exact));
+
+        @SuppressWarnings("unchecked")
+        Set<Order> result = (Set<Order>) getHistory(null, "50.00", null).getEntity();
+        assertEquals(1, result.size());
+    }
+
+    @Test
+    public void filterByMinTotalWithNonNumericValueReturns400() throws Exception {
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>());
+        try {
+            getHistory(null, "abc", null);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void filterBySinceReturnsOnlyOrdersSubmittedAtOrAfterThatTime() throws Exception {
+        Order old = orderWith(Order.Status.SUBMITTED, null, "2024-01-01 00:00:00.000");
+        Order recent = orderWith(Order.Status.SUBMITTED, null, "2024-06-01 00:00:00.000");
+        when(services.loadCustomerHistory()).thenReturn(historyOf(old, recent));
+
+        Response response = getHistory(null, null, "2024-03-01 00:00:00.000");
+
+        @SuppressWarnings("unchecked")
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(recent));
+    }
+
+    @Test
+    public void filterBySinceIncludesOrdersSubmittedExactlyAtThatTime() throws Exception {
+        Order exact = orderWith(Order.Status.SUBMITTED, null, "2024-03-01 00:00:00.000");
+        when(services.loadCustomerHistory()).thenReturn(historyOf(exact));
+
+        @SuppressWarnings("unchecked")
+        Set<Order> result = (Set<Order>) getHistory(null, null, "2024-03-01 00:00:00.000").getEntity();
+        assertEquals(1, result.size());
+    }
+
+    @Test
+    public void filterBySinceExcludesOrdersNeverSubmitted() throws Exception {
+        Order open = orderWith(Order.Status.OPEN, null, null);
+        when(services.loadCustomerHistory()).thenReturn(historyOf(open));
+
+        @SuppressWarnings("unchecked")
+        Set<Order> result = (Set<Order>) getHistory(null, null, "2024-01-01 00:00:00.000").getEntity();
+        assertEquals(0, result.size());
+    }
+
+    @Test
+    public void filterBySinceWithUnparsableDateReturns400() throws Exception {
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>());
+        try {
+            getHistory(null, null, "not-a-date");
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void multipleFiltersAreAndedTogether() throws Exception {
+        Order match = orderWith(Order.Status.SUBMITTED, "100.00", "2024-06-01 00:00:00.000");
+        Order wrongStatus = orderWith(Order.Status.OPEN, "100.00", "2024-06-01 00:00:00.000");
+        Order tooLow = orderWith(Order.Status.SUBMITTED, "5.00", "2024-06-01 00:00:00.000");
+        Order tooOld = orderWith(Order.Status.SUBMITTED, "100.00", "2024-01-01 00:00:00.000");
+        when(services.loadCustomerHistory()).thenReturn(historyOf(match, wrongStatus, tooLow, tooOld));
+
+        Response response = getHistory("SUBMITTED", "50.00", "2024-03-01 00:00:00.000");
+
+        @SuppressWarnings("unchecked")
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(match));
+    }
+
+    @Test
+    public void ifModifiedSince304IsReturnedBeforeFilteringIsApplied() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        header("If-Modified-Since", formatted(last.getTime()));
+
+        Response response = resource.getOrderHistory(headers, "OPEN", "50.00", "2024-01-01 00:00:00.000");
+
+        assertEquals(304, response.getStatus());
+        verify(services, never()).loadCustomerHistory();
     }
 
     // ----------------------------------------------------------------------------- getCustomerFormMeta
