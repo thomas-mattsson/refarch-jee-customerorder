@@ -20,9 +20,9 @@ import org.pwte.example.domain.BusinessCustomer;
 import org.pwte.example.domain.LineItem;
 import org.pwte.example.domain.Order;
 import org.pwte.example.domain.Product;
-import org.pwte.example.domain.ResidentialCustomer;
 import org.pwte.example.exception.CustomerDoesNotExistException;
 import org.pwte.example.exception.GeneralPersistenceException;
+import org.pwte.example.exception.InvalidOrderException;
 import org.pwte.example.exception.InvalidQuantityException;
 import org.pwte.example.exception.NoLineItemsException;
 import org.pwte.example.exception.OrderAlreadyOpenException;
@@ -133,31 +133,33 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	}
 
 	public void submit(long version) throws CustomerDoesNotExistException,
-			OrderNotOpenException, NoLineItemsException,GeneralPersistenceException, OrderModifiedException {
+			OrderNotOpenException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException, InvalidOrderException {
 		AbstractCustomer customer = loadCustomer();
-		Order existingOpenOrder = customer.getOpenOrder();
-		if(existingOpenOrder == null || existingOpenOrder.getStatus() != Order.Status.OPEN)
-		{
-			throw new OrderNotOpenException();
-		}
-		else
-		{
-			if(existingOpenOrder.getVersion() != version)
-			{
-				throw new OrderModifiedException();
-			}
-			else
-			{
-				existingOpenOrder.setVersion(version);
-			}
-		}
-		if(existingOpenOrder.getLineitems() == null || existingOpenOrder.getLineitems().size() <= 0 )
+		Order existingOpenOrder = requireOpenOrder(customer);
+		checkVersion(existingOpenOrder, version);
+		if(existingOpenOrder.getLineitems() == null || existingOpenOrder.getLineitems().isEmpty())
 			throw new NoLineItemsException();
-		
+		validateSubmit(customer, existingOpenOrder);
 		existingOpenOrder.setStatus(Order.Status.SUBMITTED);
 		existingOpenOrder.setSubmittedTime(new Date());
 		customer.setOpenOrder(null);
 		applyDiscount(customer, existingOpenOrder);
+	}
+
+	private static Order requireOpenOrder(AbstractCustomer customer) throws OrderNotOpenException {
+		Order order = customer.getOpenOrder();
+		if(order == null || order.getStatus() != Order.Status.OPEN) throw new OrderNotOpenException();
+		return order;
+	}
+
+	private static void validateSubmit(AbstractCustomer customer, Order order) throws InvalidOrderException {
+		BigDecimal total = order.getTotal();
+		if(total == null || total.compareTo(new BigDecimal("10.00")) < 0) {
+			throw new InvalidOrderException("Order total is less than 10.00");
+		}
+		if(customer.getAddress() == null) {
+			throw new InvalidOrderException("Customer has no address");
+		}
 	}
 
 	/** Reduces the total of the order by the discount of the customer, rounded to 2 places half up. */
@@ -172,45 +174,64 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		if(total == null) return BigDecimal.ZERO;
 		if(customer instanceof BusinessCustomer && ((BusinessCustomer)customer).isVolumeDiscount()
 				&& total.compareTo(new BigDecimal("100.00")) >= 0) return new BigDecimal("0.10");
-		if(customer instanceof ResidentialCustomer && ((ResidentialCustomer)customer).isFrequentCustomer()
-				&& total.compareTo(new BigDecimal("50.00")) >= 0) return new BigDecimal("0.05");
+		if(isFrequentCustomer(customer) && total.compareTo(new BigDecimal("50.00")) >= 0) return new BigDecimal("0.05");
 		return BigDecimal.ZERO;
 	}
 
-	
+	private static boolean isFrequentCustomer(AbstractCustomer customer) {
+		try {
+			return (Boolean) customer.getClass().getMethod("isFrequentCustomer").invoke(customer);
+		} catch (Exception e) {
+			return false;
+		}
+	}
 
-	public Order removeLineItem(int productId,long version) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException {
-		Product product = em.find(Product.class,productId);
+	private Product findProduct(int productId) throws ProductDoesNotExistException {
+		Product product = em.find(Product.class, productId);
 		if(product == null) throw new ProductDoesNotExistException();
-		
+		return product;
+	}
+
+	public Order removeLineItem(int productId, long version) throws CustomerDoesNotExistException,
+			OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException {
+		try {
+			return removeLineItem(productId, null, version);
+		} catch (InvalidQuantityException e) {
+			throw new GeneralPersistenceException(e);
+		}
+	}
+
+	public Order removeLineItem(int productId, Long quantity, long version) throws CustomerDoesNotExistException,
+			OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException, InvalidQuantityException {
+		if(quantity != null && quantity <= 0) throw new InvalidQuantityException();
+		Product product = findProduct(productId);
 		AbstractCustomer customer = loadCustomer();
-		Order existingOpenOrder = customer.getOpenOrder();
-		if(existingOpenOrder == null || existingOpenOrder.getStatus() != Order.Status.OPEN)
-		{
-			throw new OrderNotOpenException();
+		Order existingOpenOrder = requireOpenOrder(customer);
+		checkVersion(existingOpenOrder, version);
+		LineItem lineItem = findLineItem(existingOpenOrder, productId);
+		applyRemoval(existingOpenOrder, lineItem, product, quantity);
+		return existingOpenOrder;
+	}
+
+	private void applyRemoval(Order order, LineItem lineItem, Product product, Long quantity) {
+		if(quantity != null && quantity < lineItem.getQuantity()) {
+			lineItem.setQuantity(lineItem.getQuantity() - quantity);
+			BigDecimal reduction = product.getPrice().multiply(new BigDecimal(quantity));
+			lineItem.setAmount(lineItem.getAmount().subtract(reduction));
+		} else {
+			order.getLineitems().remove(lineItem);
+			em.remove(lineItem);
 		}
-		else
+	}
+
+	private LineItem findLineItem(Order order, int productId) throws NoLineItemsException {
+		Set<LineItem> lineItems = order.getLineitems();
+		if(lineItems != null)
 		{
-			if(existingOpenOrder.getVersion() != version)
+			for(LineItem lineItem : lineItems)
 			{
-				throw new OrderModifiedException();
+				if(lineItem.getProductId() == productId) return lineItem;
 			}
-			else
-			{
-				existingOpenOrder.setVersion(version);
-			}
-		}
-		Set<LineItem> lineItems = existingOpenOrder.getLineitems();
-		for(LineItem lineItem:lineItems)
-		{
-			if(lineItem.getProductId() == productId)
-			{
-				lineItems.remove(lineItem);
-				existingOpenOrder.setLineitems(lineItems);
-				em.remove(lineItem);
-				return existingOpenOrder;
-			}
-			
 		}
 		throw new NoLineItemsException();
 	}
@@ -288,7 +309,15 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		}
 		else
 		{
-			((ResidentialCustomer)customer).setHouseholdSize(validHouseholdSize(info.get("householdSize")));
+			setHouseholdSize(customer, validHouseholdSize(info.get("householdSize")));
+		}
+	}
+
+	private static void setHouseholdSize(AbstractCustomer customer, short size) {
+		try {
+			customer.getClass().getMethod("setHouseholdSize", short.class).invoke(customer, size);
+		} catch (Exception e) {
+			throw new IllegalArgumentException(e);
 		}
 	}
 

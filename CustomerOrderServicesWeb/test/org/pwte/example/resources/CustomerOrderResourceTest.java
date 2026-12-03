@@ -40,6 +40,7 @@ import org.pwte.example.domain.Order;
 import org.pwte.example.domain.ResidentialCustomer;
 import org.pwte.example.exception.CustomerDoesNotExistException;
 import org.pwte.example.exception.GeneralPersistenceException;
+import org.pwte.example.exception.InvalidOrderException;
 import org.pwte.example.exception.InvalidQuantityException;
 import org.pwte.example.exception.NoLineItemsException;
 import org.pwte.example.exception.OrderModifiedException;
@@ -222,7 +223,7 @@ public class CustomerOrderResourceTest {
     @Test
     public void removeLineItemReturnsTheOrderWithTheNewEtag() throws Exception {
         Order result = order(6);
-        when(services.removeLineItem(3, 5L)).thenReturn(result);
+        when(services.removeLineItem(3, null, 5L)).thenReturn(result);
         header("If-Match", "5");
 
         Response response = resource.removeLineItem(3, headers);
@@ -242,13 +243,50 @@ public class CustomerOrderResourceTest {
             {new NoLineItemsException(), 500},
         };
         for (Object[] c : cases) {
-            doThrow((Throwable) c[0]).when(services).removeLineItem(3, 5L);
+            doThrow((Throwable) c[0]).when(services).removeLineItem(3, null, 5L);
             try {
                 resource.removeLineItem(3, headers);
                 fail("expected " + c[0]);
             } catch (WebApplicationException e) {
                 assertEquals(c[0].getClass().getSimpleName(), c[1], statusOf(e));
             }
+        }
+    }
+
+    @Test
+    public void removeLineItemWithZeroOrNegativeQuantityReturnsBadRequest() throws Exception {
+        header("If-Match", "5");
+        for (String bad : new String[] {"0", "-1", "-10"}) {
+            setQuantityQueryParam(bad);
+            assertEquals(400, resource.removeLineItem(3, headers).getStatus());
+        }
+        verify(services, never()).removeLineItem(anyInt(), any(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithValidQuantityCallsServiceWithQuantity() throws Exception {
+        setQuantityQueryParam("2");
+        header("If-Match", "5");
+        Order result = order(6);
+        when(services.removeLineItem(3, 2L, 5L)).thenReturn(result);
+
+        Response response = resource.removeLineItem(3, headers);
+
+        assertEquals(200, response.getStatus());
+        assertSame(result, response.getEntity());
+        assertEquals(6L, response.getMetadata().getFirst("ETag"));
+        verify(services).removeLineItem(3, 2L, 5L);
+    }
+
+    @Test
+    public void removeLineItemMapsInvalidQuantityExceptionToBadRequest() throws Exception {
+        header("If-Match", "5");
+        doThrow(new InvalidQuantityException()).when(services).removeLineItem(3, null, 5L);
+        try {
+            resource.removeLineItem(3, headers);
+            fail("expected 400");
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
         }
     }
 
@@ -274,6 +312,7 @@ public class CustomerOrderResourceTest {
         Object[][] cases = {
             {new CustomerDoesNotExistException(), 404},
             {new OrderModifiedException(), 412},
+            {new InvalidOrderException("rejected"), 400},
             {new NoLineItemsException(), 500},
         };
         for (Object[] c : cases) {
@@ -368,6 +407,12 @@ public class CustomerOrderResourceTest {
             o.setSubmittedTime(new SimpleDateFormat(FORMAT).parse(submittedTime));
         }
         return o;
+    }
+
+    private void setQuantityQueryParam(String quantity) {
+        MultivaluedMap<String, String> map = mock(MultivaluedMap.class);
+        when(map.getFirst("quantity")).thenReturn(quantity);
+        when(uriInfo.getQueryParameters()).thenReturn(map);
     }
 
     private void setQueryParams(String status, String minTotal, String since) {

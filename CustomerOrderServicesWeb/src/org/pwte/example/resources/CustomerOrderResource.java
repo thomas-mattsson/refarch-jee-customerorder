@@ -23,6 +23,7 @@ import javax.ws.rs.WebApplicationException;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.HttpHeaders;
 import javax.ws.rs.core.MediaType;
+import javax.ws.rs.core.MultivaluedMap;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.Response.Status;
 import javax.ws.rs.core.UriInfo;
@@ -34,6 +35,7 @@ import org.pwte.example.domain.LineItem;
 import org.pwte.example.domain.Order;
 import org.pwte.example.exception.CustomerDoesNotExistException;
 import org.pwte.example.exception.GeneralPersistenceException;
+import org.pwte.example.exception.InvalidOrderException;
 import org.pwte.example.exception.InvalidQuantityException;
 import org.pwte.example.exception.OrderModifiedException;
 import org.pwte.example.exception.ProductDoesNotExistException;
@@ -103,93 +105,98 @@ public class CustomerOrderResource {
 		return new WebApplicationException();
 	}
 	
+	private static Long ifMatchVersion(HttpHeaders headers) {
+		if(headers == null) return null;
+		List<String> matchHeaders = headers.getRequestHeader("If-Match");
+		if(matchHeaders != null && !matchHeaders.isEmpty())
+		{
+			return Long.valueOf(matchHeaders.get(0));
+		}
+		return null;
+	}
+
+	private Long parseQuantity() {
+		if(uriInfo == null) return null;
+		MultivaluedMap<String, String> params = uriInfo.getQueryParameters();
+		if(params == null) return null;
+		String q = params.getFirst("quantity");
+		if(q == null || q.trim().isEmpty()) return null;
+		try {
+			return Long.valueOf(q);
+		} catch (NumberFormatException e) {
+			throw new WebApplicationException(Status.BAD_REQUEST);
+		}
+	}
+
+	private static WebApplicationException orderFailure(Exception e)
+	{
+		if(e instanceof WebApplicationException) return (WebApplicationException) e;
+		if(e instanceof CustomerDoesNotExistException || e instanceof ProductDoesNotExistException)
+			return new WebApplicationException(Status.NOT_FOUND);
+		if(e instanceof InvalidQuantityException || e instanceof InvalidOrderException)
+			return new WebApplicationException(Status.BAD_REQUEST);
+		if(e instanceof OrderModifiedException)
+			return new WebApplicationException(Status.PRECONDITION_FAILED);
+		return new WebApplicationException(e);
+	}
+
 	@POST
 	@Path("/OpenOrder/LineItem")
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response addLineItem(LineItem lineItem,@Context HttpHeaders headers)
+	public Response addLineItem(LineItem lineItem, @Context HttpHeaders headers)
 	{
-		
 		try {
-			List<String> matchHeaders = headers.getRequestHeader("If-Match");
-			if((matchHeaders != null) && (matchHeaders.size()>0))
+			Long version = ifMatchVersion(headers);
+			if(version != null)
 			{
-				
-				lineItem.setVersion(new Long(matchHeaders.get(0)));
+				lineItem.setVersion(version);
 			}
 			Order openOrder = customerOrderServices.addLineItem(lineItem);
 			System.out.println("Open Order -> " + openOrder.getVersion());
 			return Response.ok(openOrder).header("ETag", openOrder.getVersion()).location(new URI("Customer")).build();
-		} catch (CustomerDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
-		} catch (ProductDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
-		} catch (InvalidQuantityException e) {
-			throw new WebApplicationException(Status.BAD_REQUEST);
-		} catch (OrderModifiedException e) {
-			throw new WebApplicationException(Status.PRECONDITION_FAILED);
-		} 
-		catch (Exception e) {
-			throw new WebApplicationException(e);
+		} catch (Exception e) {
+			throw orderFailure(e);
 		}
-		
 	}
 	
 	@DELETE
 	@Path("/OpenOrder/LineItem/{productId}")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response removeLineItem(@PathParam(value="productId") int productId,@Context HttpHeaders headers)
+	public Response removeLineItem(@PathParam(value="productId") int productId, @Context HttpHeaders headers)
 	{
 		try {
-			List<String> matchHeaders = headers.getRequestHeader("If-Match");
-			if((matchHeaders != null) && (matchHeaders.size()>0))
+			Long quantity = parseQuantity();
+			if(quantity != null && quantity <= 0)
 			{
-				Order openOrder = customerOrderServices.removeLineItem(productId,new Long(matchHeaders.get(0)));
-				return Response.ok(openOrder).header("ETag", openOrder.getVersion()).build();	
+				return Response.status(Status.BAD_REQUEST).build();
 			}
-			else
+			Long version = ifMatchVersion(headers);
+			if(version == null)
 			{
 				return Response.status(Status.PRECONDITION_FAILED).build();
 			}
-		} 
-		catch (CustomerDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
-		} catch (ProductDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
-		} catch (OrderModifiedException e) {
-			throw new WebApplicationException(Status.PRECONDITION_FAILED);
-		} 
-		catch (Exception e) {
-			throw new WebApplicationException(e);
+			Order openOrder = customerOrderServices.removeLineItem(productId, quantity, version);
+			return Response.ok(openOrder).header("ETag", openOrder.getVersion()).build();
+		} catch (Exception e) {
+			throw orderFailure(e);
 		}
-		
 	}
 	
 	@POST
 	@Path("/OpenOrder")
 	public Response submitOrder(@Context HttpHeaders headers)
 	{
-		try
-		{
-			List<String> matchHeaders = headers.getRequestHeader("If-Match");
-			if((matchHeaders != null) && (matchHeaders.size()>0))
-			{
-				customerOrderServices.submit(new Long(matchHeaders.get(0)));
-				return Response.noContent().build();
-			}
-			else
+		try {
+			Long version = ifMatchVersion(headers);
+			if(version == null)
 			{
 				return Response.status(Status.PRECONDITION_FAILED).build();
 			}
-		}
-		catch (CustomerDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
-		} 
-		catch (OrderModifiedException e) {
-			throw new WebApplicationException(Status.PRECONDITION_FAILED);
-		} 
-		catch (Exception e) {
-			throw new WebApplicationException(e);
+			customerOrderServices.submit(version);
+			return Response.noContent().build();
+		} catch (Exception e) {
+			throw orderFailure(e);
 		}
 	}
 	
