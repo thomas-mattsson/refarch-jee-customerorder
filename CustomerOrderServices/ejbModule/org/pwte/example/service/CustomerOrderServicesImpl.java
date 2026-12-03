@@ -24,6 +24,7 @@ import org.pwte.example.domain.Product;
 import org.pwte.example.domain.ResidentialCustomer;
 import org.pwte.example.exception.CustomerDoesNotExistException;
 import org.pwte.example.exception.GeneralPersistenceException;
+import org.pwte.example.exception.InvalidOrderException;
 import org.pwte.example.exception.InvalidQuantityException;
 import org.pwte.example.exception.NoLineItemsException;
 import org.pwte.example.exception.OrderAlreadyOpenException;
@@ -49,6 +50,7 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	static final int MAX_DESCRIPTION_LENGTH = 200;
 	static final int MIN_HOUSEHOLD_SIZE = 1;
 	static final int MAX_HOUSEHOLD_SIZE = 10;
+	static final BigDecimal MIN_ORDER_TOTAL = new BigDecimal("10.00");
 	
 	public Order addLineItem(LineItem newLineItem)
 			throws CustomerDoesNotExistException, OrderNotOpenException,
@@ -140,7 +142,7 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	}
 
 	public void submit(long version) throws CustomerDoesNotExistException,
-			OrderNotOpenException, NoLineItemsException,GeneralPersistenceException, OrderModifiedException {
+			OrderNotOpenException, NoLineItemsException,GeneralPersistenceException, OrderModifiedException, InvalidOrderException {
 		AbstractCustomer customer = loadCustomer();
 		Order existingOpenOrder = customer.getOpenOrder();
 		if(existingOpenOrder == null || existingOpenOrder.getStatus() != Order.Status.OPEN)
@@ -160,6 +162,12 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		}
 		if(existingOpenOrder.getLineitems() == null || existingOpenOrder.getLineitems().size() <= 0 )
 			throw new NoLineItemsException();
+		
+		if(existingOpenOrder.getTotal() == null || existingOpenOrder.getTotal().compareTo(MIN_ORDER_TOTAL) < 0)
+			throw new InvalidOrderException("order total must be at least " + MIN_ORDER_TOTAL);
+		
+		if(customer.getAddress() == null)
+			throw new InvalidOrderException("customer has no address");
 		
 		existingOpenOrder.setStatus(Order.Status.SUBMITTED);
 		existingOpenOrder.setSubmittedTime(new Date());
@@ -190,6 +198,15 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	
 
 	public Order removeLineItem(int productId,long version) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException {
+		return doRemoveLineItem(productId, version, null);
+	}
+
+	public Order removeLineItem(int productId,long version, long quantity) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, InvalidQuantityException, GeneralPersistenceException, OrderModifiedException {
+		if(quantity <= 0) throw new InvalidQuantityException();
+		return doRemoveLineItem(productId, version, quantity);
+	}
+
+	private Order doRemoveLineItem(int productId, long version, Long quantity) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException {
 		Product product = em.find(Product.class,productId);
 		if(product == null) throw new ProductDoesNotExistException();
 		
@@ -211,16 +228,28 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 			}
 		}
 		Set<LineItem> lineItems = existingOpenOrder.getLineitems();
-		for(LineItem lineItem:lineItems)
+		if(lineItems != null)
 		{
-			if(lineItem.getProductId() == productId)
+			for(LineItem lineItem:lineItems)
 			{
-				lineItems.remove(lineItem);
-				existingOpenOrder.setLineitems(lineItems);
-				em.remove(lineItem);
-				return existingOpenOrder;
+				if(lineItem.getProductId() == productId)
+				{
+					if(quantity != null && quantity < lineItem.getQuantity())
+					{
+						lineItem.setQuantity(lineItem.getQuantity() - quantity);
+						BigDecimal reductionAmount = product.getPrice().multiply(new BigDecimal(quantity));
+						lineItem.setAmount(lineItem.getAmount().subtract(reductionAmount));
+						return existingOpenOrder;
+					}
+					else
+					{
+						lineItems.remove(lineItem);
+						existingOpenOrder.setLineitems(lineItems);
+						em.remove(lineItem);
+						return existingOpenOrder;
+					}
+				}
 			}
-			
 		}
 		throw new NoLineItemsException();
 	}

@@ -37,6 +37,7 @@ import org.pwte.example.domain.Order;
 import org.pwte.example.domain.ResidentialCustomer;
 import org.pwte.example.exception.CustomerDoesNotExistException;
 import org.pwte.example.exception.GeneralPersistenceException;
+import org.pwte.example.exception.InvalidOrderException;
 import org.pwte.example.exception.InvalidQuantityException;
 import org.pwte.example.exception.NoLineItemsException;
 import org.pwte.example.exception.OrderModifiedException;
@@ -258,6 +259,59 @@ public class CustomerOrderResourceTest {
         }
     }
 
+    @Test
+    public void removeLineItemWithQuantityReturnsTheOrderWithTheNewEtag() throws Exception {
+        Order result = order(6);
+        when(services.removeLineItem(3, 5L, 2L)).thenReturn(result);
+        header("If-Match", "5");
+
+        Response response = resource.removeLineItem(3, 2L, headers);
+
+        assertEquals(200, response.getStatus());
+        assertSame(result, response.getEntity());
+        assertEquals(6L, response.getMetadata().getFirst("ETag"));
+    }
+
+    @Test
+    public void removeLineItemWithQuantityZeroOrNegativeAnswers400EvenWithoutIfMatch() throws Exception {
+        for (long q : new long[] {0, -1, -10}) {
+            header("If-Match", null);
+            try {
+                resource.removeLineItem(3, q, headers);
+                fail("expected 400 for quantity " + q);
+            } catch (WebApplicationException e) {
+                assertEquals(400, statusOf(e));
+            }
+            header("If-Match", "5");
+            try {
+                resource.removeLineItem(3, q, headers);
+                fail("expected 400 for quantity " + q);
+            } catch (WebApplicationException e) {
+                assertEquals(400, statusOf(e));
+            }
+        }
+        verify(services, never()).removeLineItem(anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithPositiveQuantityWithoutIfMatchIsPreconditionFailed() throws Exception {
+        header("If-Match", null);
+        assertEquals(412, resource.removeLineItem(3, 2L, headers).getStatus());
+        verify(services, never()).removeLineItem(anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithQuantityMapsInvalidQuantityExceptionTo400() throws Exception {
+        header("If-Match", "5");
+        doThrow(new InvalidQuantityException()).when(services).removeLineItem(3, 5L, 2L);
+        try {
+            resource.removeLineItem(3, 2L, headers);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
     // ------------------------------------------------------------------------------------ submitOrder
 
     @Test
@@ -280,6 +334,7 @@ public class CustomerOrderResourceTest {
         Object[][] cases = {
             {new CustomerDoesNotExistException(), 404},
             {new OrderModifiedException(), 412},
+            {new InvalidOrderException("order total must be at least 10.00"), 400},
             {new NoLineItemsException(), 500},
         };
         for (Object[] c : cases) {

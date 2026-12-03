@@ -10,6 +10,7 @@ import org.pwte.example.domain.LineItem;
 import org.pwte.example.domain.Order;
 import org.pwte.example.exception.CustomerDoesNotExistException;
 import org.pwte.example.exception.GeneralPersistenceException;
+import org.pwte.example.exception.InvalidOrderException;
 import org.pwte.example.exception.InvalidQuantityException;
 import org.pwte.example.exception.NoLineItemsException;
 import org.pwte.example.exception.OrderModifiedException;
@@ -53,6 +54,8 @@ public interface CustomerOrderServices {
 	public Order addLineItem(LineItem lineItem) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, GeneralPersistenceException, InvalidQuantityException, OrderModifiedException; 
 
 	public Order removeLineItem(int productId,long version ) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException;
+
+	public Order removeLineItem(int productId,long version, long quantity) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, InvalidQuantityException, GeneralPersistenceException, OrderModifiedException;
 	/**
 	 * @param customerId
 	 * @throws CustomerDoesNotExistException
@@ -60,7 +63,7 @@ public interface CustomerOrderServices {
 	 * @throws NoLineItemsException
 	 * @throws GeneralPersistenceException
 	 */
-	public void submit(long version) throws CustomerDoesNotExistException, OrderNotOpenException, NoLineItemsException, GeneralPersistenceException,OrderModifiedException ;
+	public void submit(long version) throws CustomerDoesNotExistException, OrderNotOpenException, NoLineItemsException, GeneralPersistenceException,OrderModifiedException, InvalidOrderException;
 
 	public Set<Order> loadCustomerHistory()throws CustomerDoesNotExistException,GeneralPersistenceException;
 	
