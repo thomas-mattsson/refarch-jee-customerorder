@@ -25,6 +25,7 @@ import javax.ws.rs.core.HttpHeaders;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.Response.Status;
+import javax.ws.rs.core.UriInfo;
 
 import org.pwte.example.domain.AbstractCustomer;
 import org.pwte.example.domain.Address;
@@ -44,6 +45,9 @@ import com.ibm.json.java.JSONObject;
 @Path("/Customer")
 @TransactionAttribute(TransactionAttributeType.NOT_SUPPORTED)
 public class CustomerOrderResource {
+	@Context
+	UriInfo uriInfo;
+
 	CustomerOrderServices customerOrderServices = null;
 	
 	public CustomerOrderResource() 
@@ -190,28 +194,19 @@ public class CustomerOrderResource {
 	{
 		try {
 			Date lastModified = customerOrderServices.getOrderHistoryLastUpdatedTime();
-			List<String> matchHeaders = headers.getRequestHeader("If-Modified-Since");
-			
-			if((matchHeaders != null) && (matchHeaders.size()>0))
-			{
+			List<String> matchHeaders = headers != null ? headers.getRequestHeader("If-Modified-Since") : null;
+			if ((matchHeaders != null) && (matchHeaders.size() > 0)) {
 				SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
 				Date headerDate = dateFormat.parse(matchHeaders.get(0));
-				if(headerDate.getTime() < lastModified.getTime())
-				{
-					Set<Order> orders = customerOrderServices.loadCustomerHistory();
-					return Response.ok(orders).lastModified(lastModified).build();
-				}
-				else
-				{
+				if (headerDate.getTime() >= lastModified.getTime()) {
 					return Response.notModified().build();
 				}
 			}
-			else
-			{
-				Set<Order> orders = customerOrderServices.loadCustomerHistory();
-				return Response.ok(orders).lastModified(lastModified).build();
-			}
-			
+			Set<Order> orders = customerOrderServices.loadCustomerHistory();
+			Set<Order> filtered = OrderFilter.filter(orders, uriInfo);
+			return Response.ok(filtered).lastModified(lastModified).build();
+		} catch (WebApplicationException e) {
+			throw e;
 		} catch (CustomerDoesNotExistException e) {
 			throw new WebApplicationException(Status.NOT_FOUND);
 		} catch (Exception e) {

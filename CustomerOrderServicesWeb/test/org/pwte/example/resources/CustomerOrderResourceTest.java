@@ -15,6 +15,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -25,7 +27,9 @@ import java.util.Set;
 
 import javax.ws.rs.WebApplicationException;
 import javax.ws.rs.core.HttpHeaders;
+import javax.ws.rs.core.MultivaluedMap;
 import javax.ws.rs.core.Response;
+import javax.ws.rs.core.UriInfo;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -55,6 +59,7 @@ public class CustomerOrderResourceTest {
     private CustomerOrderResource resource;
     private CustomerOrderServices services;
     private HttpHeaders headers;
+    private UriInfo uriInfo;
 
     @Before
     public void setUp() {
@@ -62,6 +67,8 @@ public class CustomerOrderResourceTest {
         services = mock(CustomerOrderServices.class);
         resource.customerOrderServices = services;
         headers = mock(HttpHeaders.class);
+        uriInfo = mock(UriInfo.class);
+        resource.uriInfo = uriInfo;
     }
 
     private void header(String name, String value) {
@@ -349,6 +356,149 @@ public class CustomerOrderResourceTest {
         } catch (WebApplicationException e) {
             assertEquals(500, statusOf(e));
         }
+    }
+
+    private Order createOrder(Order.Status status, String total, String submittedTime) throws Exception {
+        Order o = new Order();
+        o.setStatus(status);
+        if (total != null) {
+            o.setTotal(new BigDecimal(total));
+        }
+        if (submittedTime != null) {
+            o.setSubmittedTime(new SimpleDateFormat(FORMAT).parse(submittedTime));
+        }
+        return o;
+    }
+
+    private void setQueryParams(String status, String minTotal, String since) {
+        MultivaluedMap<String, String> map = mock(MultivaluedMap.class);
+        when(map.getFirst("status")).thenReturn(status);
+        when(map.getFirst("minTotal")).thenReturn(minTotal);
+        when(map.getFirst("since")).thenReturn(since);
+        when(uriInfo.getQueryParameters()).thenReturn(map);
+    }
+
+    @Test
+    public void getOrderHistoryFiltersByStatusCaseInsensitive() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        Order open = createOrder(Order.Status.OPEN, "10.00", null);
+        Order closed = createOrder(Order.Status.CLOSED, "20.00", null);
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>(Arrays.asList(open, closed)));
+
+        setQueryParams("open", null, null);
+        Response response = resource.getOrderHistory(headers);
+        assertEquals(200, response.getStatus());
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(open));
+    }
+
+    @Test
+    public void getOrderHistoryWithInvalidStatusReturnsBadRequest() throws Exception {
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date());
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>());
+        setQueryParams("UNKNOWN_STATUS", null, null);
+        try {
+            resource.getOrderHistory(headers);
+            fail("expected 400 Bad Request");
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void getOrderHistoryFiltersByMinTotal() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        Order cheap = createOrder(Order.Status.CLOSED, "49.99", null);
+        Order exact = createOrder(Order.Status.CLOSED, "50.00", null);
+        Order pricey = createOrder(Order.Status.CLOSED, "100.00", null);
+        Order noTotal = createOrder(Order.Status.CLOSED, null, null);
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>(Arrays.asList(cheap, exact, pricey, noTotal)));
+
+        setQueryParams(null, "50.00", null);
+        Response response = resource.getOrderHistory(headers);
+        assertEquals(200, response.getStatus());
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(2, result.size());
+        assertTrue(result.contains(exact));
+        assertTrue(result.contains(pricey));
+    }
+
+    @Test
+    public void getOrderHistoryWithInvalidMinTotalReturnsBadRequest() throws Exception {
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date());
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>());
+        setQueryParams(null, "not-a-number", null);
+        try {
+            resource.getOrderHistory(headers);
+            fail("expected 400 Bad Request");
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void getOrderHistoryFiltersBySince() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        Order before = createOrder(Order.Status.SUBMITTED, "10.00", "2023-01-01 10:00:00.000");
+        Order exact = createOrder(Order.Status.SUBMITTED, "10.00", "2023-01-01 12:00:00.000");
+        Order after = createOrder(Order.Status.SUBMITTED, "10.00", "2023-01-01 14:00:00.000");
+        Order neverSubmitted = createOrder(Order.Status.OPEN, "10.00", null);
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>(Arrays.asList(before, exact, after, neverSubmitted)));
+
+        setQueryParams(null, null, "2023-01-01 12:00:00.000");
+        Response response = resource.getOrderHistory(headers);
+        assertEquals(200, response.getStatus());
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(2, result.size());
+        assertTrue(result.contains(exact));
+        assertTrue(result.contains(after));
+    }
+
+    @Test
+    public void getOrderHistoryWithInvalidSinceReturnsBadRequest() throws Exception {
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date());
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>());
+        setQueryParams(null, null, "bad-date-format");
+        try {
+            resource.getOrderHistory(headers);
+            fail("expected 400 Bad Request");
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void getOrderHistoryWithMultipleFiltersMatchesAll() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        Order match = createOrder(Order.Status.SUBMITTED, "100.00", "2023-05-01 12:00:00.000");
+        Order wrongStatus = createOrder(Order.Status.OPEN, "100.00", "2023-05-01 12:00:00.000");
+        Order wrongTotal = createOrder(Order.Status.SUBMITTED, "50.00", "2023-05-01 12:00:00.000");
+        Order wrongDate = createOrder(Order.Status.SUBMITTED, "100.00", "2023-04-01 12:00:00.000");
+        when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>(Arrays.asList(match, wrongStatus, wrongTotal, wrongDate)));
+
+        setQueryParams("SUBMITTED", "75.00", "2023-05-01 00:00:00.000");
+        Response response = resource.getOrderHistory(headers);
+        assertEquals(200, response.getStatus());
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(match));
+    }
+
+    @Test
+    public void getOrderHistoryReturnsNotModifiedBeforeFilteringWhenClientCopyIsCurrent() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        header("If-Modified-Since", formatted(last.getTime()));
+        setQueryParams("INVALID_STATUS", "invalid_number", "invalid_date");
+
+        Response response = resource.getOrderHistory(headers);
+        assertEquals(304, response.getStatus());
+        verify(services, never()).loadCustomerHistory();
     }
 
     // ----------------------------------------------------------------------------- getCustomerFormMeta
