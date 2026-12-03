@@ -245,6 +245,70 @@ public class CustomerOrderResourceTest {
         }
     }
 
+    @Test
+    public void removeLineItemWithAQuantityPassesItToTheService() throws Exception {
+        Order result = order(6);
+        when(services.removeLineItem(3, 5L, 2L)).thenReturn(result);
+        header("If-Match", "5");
+
+        Response response = resource.removeLineItem(3, "2", headers);
+
+        assertEquals(200, response.getStatus());
+        assertSame(result, response.getEntity());
+        assertEquals(6L, response.getMetadata().getFirst("ETag"));
+        verify(services, never()).removeLineItem(anyInt(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithoutAQuantityUsesTheServiceCallWithoutQuantity() throws Exception {
+        when(services.removeLineItem(3, 5L)).thenReturn(order(6));
+        header("If-Match", "5");
+        assertEquals(200, resource.removeLineItem(3, null, headers).getStatus());
+        verify(services, never()).removeLineItem(anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithAQuantityOfZeroOrLessOrNoNumberIsBadRequest() throws Exception {
+        header("If-Match", "5");
+        for (String quantity : new String[] {"0", "-2", "abc", ""}) {
+            try {
+                resource.removeLineItem(3, quantity, headers);
+                fail("quantity " + quantity);
+            } catch (WebApplicationException e) {
+                assertEquals(quantity, 400, statusOf(e));
+            }
+        }
+        verify(services, never()).removeLineItem(anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithAQuantityWithoutIfMatchIsPreconditionFailed() throws Exception {
+        header("If-Match", null);
+        assertEquals(412, resource.removeLineItem(3, "2", headers).getStatus());
+        verify(services, never()).removeLineItem(anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithAQuantityMapsServiceExceptionsToStatusCodes() throws Exception {
+        header("If-Match", "5");
+        Object[][] cases = {
+            {new CustomerDoesNotExistException(), 404},
+            {new ProductDoesNotExistException(), 404},
+            {new OrderModifiedException(), 412},
+            {new InvalidQuantityException(), 400},
+            {new NoLineItemsException(), 500},
+        };
+        for (Object[] c : cases) {
+            doThrow((Throwable) c[0]).when(services).removeLineItem(3, 5L, 2L);
+            try {
+                resource.removeLineItem(3, "2", headers);
+                fail("expected " + c[0]);
+            } catch (WebApplicationException e) {
+                assertEquals(c[0].getClass().getSimpleName(), c[1], statusOf(e));
+            }
+        }
+    }
+
     // ------------------------------------------------------------------------------------ submitOrder
 
     @Test
@@ -259,6 +323,19 @@ public class CustomerOrderResourceTest {
         header("If-Match", "9");
         assertEquals(204, resource.submitOrder(headers).getStatus());
         verify(services).submit(9L);
+    }
+
+    @Test
+    public void submitOrderMapsARejectedOrderToBadRequestWithTheReason() throws Exception {
+        header("If-Match", "9");
+        doThrow(new InvalidQuantityException("The order total is less than the minimum")).when(services).submit(9L);
+        try {
+            resource.submitOrder(headers);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+            assertEquals("The order total is less than the minimum", e.getResponse().getEntity());
+        }
     }
 
     @Test
