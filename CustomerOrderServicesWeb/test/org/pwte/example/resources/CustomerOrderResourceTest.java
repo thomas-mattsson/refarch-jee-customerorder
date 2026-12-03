@@ -15,6 +15,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -297,7 +298,7 @@ public class CustomerOrderResourceTest {
         when(services.loadCustomerHistory()).thenReturn(orders);
         header("If-Modified-Since", null);
 
-        Response response = resource.getOrderHistory(headers);
+        Response response = resource.getOrderHistory(null, null, null, headers);
 
         assertEquals(200, response.getStatus());
         assertSame(orders, response.getEntity());
@@ -310,7 +311,7 @@ public class CustomerOrderResourceTest {
         when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
         when(services.loadCustomerHistory()).thenReturn(new HashSet<Order>());
         header("If-Modified-Since", formatted(last.getTime() - 5000));
-        assertEquals(200, resource.getOrderHistory(headers).getStatus());
+        assertEquals(200, resource.getOrderHistory(null, null, null, headers).getStatus());
     }
 
     @Test
@@ -319,7 +320,7 @@ public class CustomerOrderResourceTest {
         when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
         for (long client : new long[] {last.getTime(), last.getTime() + 5000}) {
             header("If-Modified-Since", formatted(client));
-            assertEquals(304, resource.getOrderHistory(headers).getStatus());
+            assertEquals(304, resource.getOrderHistory(null, null, null, headers).getStatus());
         }
         verify(services, never()).loadCustomerHistory();
     }
@@ -330,25 +331,164 @@ public class CustomerOrderResourceTest {
         when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date());
         doThrow(new CustomerDoesNotExistException()).when(services).loadCustomerHistory();
         try {
-            resource.getOrderHistory(headers);
+            resource.getOrderHistory(null, null, null, headers);
             fail();
         } catch (WebApplicationException e) {
             assertEquals(404, statusOf(e));
         }
         doThrow(new GeneralPersistenceException()).when(services).loadCustomerHistory();
         try {
-            resource.getOrderHistory(headers);
+            resource.getOrderHistory(null, null, null, headers);
             fail();
         } catch (WebApplicationException e) {
             assertEquals(500, statusOf(e));
         }
         header("If-Modified-Since", "not a date");
         try {
-            resource.getOrderHistory(headers);
+            resource.getOrderHistory(null, null, null, headers);
             fail();
         } catch (WebApplicationException e) {
             assertEquals(500, statusOf(e));
         }
+    }
+
+    private Order createOrder(Order.Status status, String totalStr, String submittedTimeStr) throws Exception {
+        Order order = new Order();
+        order.setStatus(status);
+        if (totalStr != null) {
+            order.setTotal(new BigDecimal(totalStr));
+        }
+        if (submittedTimeStr != null) {
+            order.setSubmittedTime(new java.text.SimpleDateFormat(FORMAT).parse(submittedTimeStr));
+        }
+        return order;
+    }
+
+    @Test
+    public void getOrderHistoryFiltersByStatus() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        
+        Order o1 = createOrder(Order.Status.OPEN, "10.00", null);
+        Order o2 = createOrder(Order.Status.SUBMITTED, "20.00", "2023-11-20 12:00:00.000");
+        Order o3 = createOrder(Order.Status.SHIPPED, "30.00", "2023-11-21 12:00:00.000");
+        Order o4 = createOrder(Order.Status.CLOSED, "40.00", "2023-11-22 12:00:00.000");
+        Set<Order> orders = new HashSet<Order>(Arrays.asList(o1, o2, o3, o4));
+        when(services.loadCustomerHistory()).thenReturn(orders);
+
+        // Test with uppercase status
+        Response response = resource.getOrderHistory("SUBMITTED", null, null, headers);
+        assertEquals(200, response.getStatus());
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(o2));
+
+        // Test with lowercase status
+        response = resource.getOrderHistory("shipped", null, null, headers);
+        assertEquals(200, response.getStatus());
+        result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(o3));
+
+        // Test with invalid status -> 400
+        try {
+            resource.getOrderHistory("INVALID", null, null, headers);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void getOrderHistoryFiltersByMinTotal() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        
+        Order o1 = createOrder(Order.Status.OPEN, "10.00", null);
+        Order o2 = createOrder(Order.Status.SUBMITTED, "20.50", "2023-11-20 12:00:00.000");
+        Order o3 = createOrder(Order.Status.SHIPPED, "30.00", "2023-11-21 12:00:00.000");
+        Set<Order> orders = new HashSet<Order>(Arrays.asList(o1, o2, o3));
+        when(services.loadCustomerHistory()).thenReturn(orders);
+
+        // Test with minTotal
+        Response response = resource.getOrderHistory(null, "20.50", null, headers);
+        assertEquals(200, response.getStatus());
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(2, result.size());
+        assertTrue(result.contains(o2));
+        assertTrue(result.contains(o3));
+
+        // Test with invalid minTotal -> 400
+        try {
+            resource.getOrderHistory(null, "abc", null, headers);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void getOrderHistoryFiltersBySince() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        
+        Order o1 = createOrder(Order.Status.OPEN, "10.00", null); // never submitted
+        Order o2 = createOrder(Order.Status.SUBMITTED, "20.00", "2023-11-20 12:00:00.000");
+        Order o3 = createOrder(Order.Status.SHIPPED, "30.00", "2023-11-21 12:00:00.000");
+        Set<Order> orders = new HashSet<Order>(Arrays.asList(o1, o2, o3));
+        when(services.loadCustomerHistory()).thenReturn(orders);
+
+        // Test with since
+        Response response = resource.getOrderHistory(null, null, "2023-11-21 00:00:00.000", headers);
+        assertEquals(200, response.getStatus());
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(o3));
+
+        // Test with invalid since -> 400
+        try {
+            resource.getOrderHistory(null, null, "not-a-date", headers);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void getOrderHistoryFiltersByMultipleParameters() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        
+        Order o1 = createOrder(Order.Status.SUBMITTED, "10.00", "2023-11-20 12:00:00.000");
+        Order o2 = createOrder(Order.Status.SUBMITTED, "20.00", "2023-11-20 12:00:00.000");
+        Order o3 = createOrder(Order.Status.SHIPPED, "30.00", "2023-11-21 12:00:00.000");
+        Set<Order> orders = new HashSet<Order>(Arrays.asList(o1, o2, o3));
+        when(services.loadCustomerHistory()).thenReturn(orders);
+
+        // Test both status and minTotal
+        Response response = resource.getOrderHistory("SUBMITTED", "15.00", null, headers);
+        assertEquals(200, response.getStatus());
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(o2));
+
+        // Test all three
+        response = resource.getOrderHistory("SHIPPED", "25.00", "2023-11-21 00:00:00.000", headers);
+        assertEquals(200, response.getStatus());
+        result = (Set<Order>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(o3));
+    }
+
+    @Test
+    public void getOrderHistoryReturns304BeforeFilteringWhenClientCopyIsCurrent() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        header("If-Modified-Since", formatted(last.getTime()));
+
+        Response response = resource.getOrderHistory("OPEN", "10.00", "2023-11-21 00:00:00.000", headers);
+        assertEquals(304, response.getStatus());
+        verify(services, never()).loadCustomerHistory();
     }
 
     // ----------------------------------------------------------------------------- getCustomerFormMeta
