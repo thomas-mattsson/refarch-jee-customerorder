@@ -260,22 +260,53 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 
 	public void updateAddress(Address address)
 			throws CustomerDoesNotExistException, GeneralPersistenceException {
+		requireText("addressLine1", address.getAddressLine1());
+		requireText("city", address.getCity());
+		requireText("country", address.getCountry());
+		requireText("zip", address.getZip());
 		AbstractCustomer customer = loadCustomer();
 		customer.setAddress(address);
+	}
+
+	private static void requireText(String field, String value) {
+		if(value == null || value.trim().length() == 0)
+			throw new IllegalArgumentException("Address field " + field + " is missing or blank");
 	}
 	
 	
 	public void updateInfo(HashMap<String, Object> info)throws GeneralPersistenceException, CustomerDoesNotExistException
 	{
 		AbstractCustomer customer = loadCustomer();
-		if(info.get("type").equals("BUSINESS"))
+		Object type = info.get("type");
+		if(!"BUSINESS".equals(type) && !"RESIDENTIAL".equals(type))
+			throw new IllegalArgumentException("Type must be BUSINESS or RESIDENTIAL");
+		if(type.equals("BUSINESS") != (customer instanceof BusinessCustomer))
+			throw new IllegalArgumentException("Type " + type + " does not match the kind of the customer");
+		if(customer instanceof BusinessCustomer)
 		{
-			((BusinessCustomer)customer).setDescription((String)info.get("description"));
+			((BusinessCustomer)customer).setDescription(validDescription(info.get("description")));
 		}
 		else
 		{
-			((ResidentialCustomer)customer).setHouseholdSize(((Integer)info.get("householdSize")).shortValue());
+			((ResidentialCustomer)customer).setHouseholdSize(validHouseholdSize(info.get("householdSize")));
 		}
+	}
+
+	private static String validDescription(Object description) {
+		if(!(description instanceof String))
+			throw new IllegalArgumentException("Description of a business customer is missing");
+		if(((String)description).length() > 200)
+			throw new IllegalArgumentException("Description is longer than 200 characters");
+		return (String)description;
+	}
+
+	private static short validHouseholdSize(Object size) {
+		if(!(size instanceof Number))
+			throw new IllegalArgumentException("Household size of a residential customer is missing");
+		long value = ((Number)size).longValue();
+		if(value < 1 || value > 10)
+			throw new IllegalArgumentException("Household size must be between 1 and 10");
+		return (short)value;
 	}
 
 }

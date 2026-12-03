@@ -90,11 +90,17 @@ public class CustomerOrderResource {
 		try {
 			customerOrderServices.updateAddress(address);
 			return Response.noContent().build();
-		} catch (CustomerDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
 		} catch (Exception e) {
-			throw new WebApplicationException();
+			throw updateFailure(e);
 		}
+	}
+
+	/** Maps a failure of an update call to the HTTP status: unknown customer 404, invalid input 400, else 500. */
+	private static WebApplicationException updateFailure(Exception e)
+	{
+		if(e instanceof CustomerDoesNotExistException) return new WebApplicationException(Status.NOT_FOUND);
+		if(e instanceof IllegalArgumentException) return new WebApplicationException(Status.BAD_REQUEST);
+		return new WebApplicationException();
 	}
 	
 	@POST
@@ -225,60 +231,26 @@ public class CustomerOrderResource {
 			JSONObject data = new JSONObject();
 			JSONArray groups = new JSONArray();
 			
-			JSONObject name = new JSONObject();
-			name.put("name", "name");
-			name.put("label", "Name");
-			name.put("type", "string");
-			name.put("readonly", "true");
-			groups.add(name);
-			
+			groups.add(formField("name", "Name", "string", "true"));
 			if(customer instanceof BusinessCustomer)
 			{
 				data.put("type","business");
 				data.put("label","Business Customer");
-				
-				JSONObject desc = new JSONObject();
-				desc.put("name", "description");
-				desc.put("label", "Description");
-				desc.put("type", "text");
-				groups.add(desc);
-				
-				JSONObject bp = new JSONObject();
-				bp.put("name", "businessPartner");
-				bp.put("label", "Business Partner");
-				bp.put("type", "string");
-				bp.put("readonly", "true");
-				groups.add(bp);
-				
-				JSONObject vd = new JSONObject();
-				vd.put("name", "volumeDiscount");
-				vd.put("label", "Volume Discount");
-				vd.put("type", "string");
-				vd.put("readonly", "true");
-				groups.add(vd);
-				
+				groups.add(formField("description", "Description", "text", null));
+				groups.add(formField("businessPartner", "Business Partner", "string", "true"));
+				groups.add(formField("volumeDiscount", "Volume Discount", "string", "true"));
 			}
 			else
 			{
 				data.put("type","residential");
 				data.put("label","Residential Customer");
-				
-				JSONObject freq = new JSONObject();
-				freq.put("name", "frequentCustomer");
-				freq.put("label", "Frequent Customer");
-				freq.put("type", "string");
-				freq.put("readonly", "true");
-				groups.add(freq);
-				
-				JSONObject hs = new JSONObject();
-				hs.put("name", "householdSize");
-				hs.put("label", "Household Size");
-				hs.put("type", "number");
+				groups.add(formField("frequentCustomer", "Frequent Customer", "string", "true"));
+				JSONObject hs = formField("householdSize", "Household Size", "number", null);
 				hs.put("constraints", "{min:1,max:10,places:0}");
 				hs.put("required", "true");
 				groups.add(hs);
-				
 			}
+			addAddressFields(groups);
 			data.put("formData",groups);
 			return Response.ok(data).build();
 		}
@@ -287,6 +259,30 @@ public class CustomerOrderResource {
 		}
 		catch (GeneralPersistenceException e) {
 			throw new WebApplicationException(e);
+		}
+	}
+
+	private static JSONObject formField(String name, String label, String type, String readonly)
+	{
+		JSONObject field = new JSONObject();
+		field.put("name", name);
+		field.put("label", label);
+		field.put("type", type);
+		if(readonly != null) field.put("readonly", readonly);
+		return field;
+	}
+
+	private static void addAddressFields(JSONArray groups)
+	{
+		String[][] fields = {
+				{"addressLine1", "Address Line 1", "true"}, {"addressLine2", "Address Line 2", null},
+				{"city", "City", "true"}, {"state", "State", null},
+				{"country", "Country", "true"}, {"zip", "Zip", "true"}};
+		for(String[] f : fields)
+		{
+			JSONObject field = formField(f[0], f[1], "text", null);
+			if(f[2] != null) field.put("required", f[2]);
+			groups.add(field);
 		}
 	}
 	
@@ -298,12 +294,9 @@ public class CustomerOrderResource {
 		try {
 			customerOrderServices.updateInfo(info);
 			return Response.noContent().build();
-		} catch (CustomerDoesNotExistException e) {
-			throw new WebApplicationException(Status.NOT_FOUND);
 		} catch (Exception e) {
-			throw new WebApplicationException();
+			throw updateFailure(e);
 		}
-		
 	}
 
 }
