@@ -34,6 +34,9 @@ import org.pwte.example.exception.ProductDoesNotExistException;
 @RolesAllowed(value="SecureShopper")
 public class CustomerOrderServicesImpl implements CustomerOrderServices {
 
+	private static final long MAX_LINE_ITEM_QUANTITY = 100;
+	private static final long MAX_ORDER_QUANTITY = 500;
+
 	@PersistenceContext
 	protected EntityManager em;
 	
@@ -50,22 +53,9 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		if(product == null) throw new ProductDoesNotExistException();
 		AbstractCustomer customer = loadCustomer();
 		Order existingOpenOrder = customer.getOpenOrder();
-		if(existingOpenOrder == null)
-		{
-			existingOpenOrder = openOrder();
-		}
-		else
-		{
-			if(existingOpenOrder.getVersion() != newLineItem.getVersion())
-			{
-				System.out.println("Version not equal: " + existingOpenOrder.getVersion() + "---"+ newLineItem.getVersion());
-				throw new OrderModifiedException();
-			}
-			else
-			{
-				existingOpenOrder.setVersion(newLineItem.getVersion());
-			}
-		}
+		if(existingOpenOrder != null) checkVersion(existingOpenOrder, newLineItem.getVersion());
+		checkMaxQuantities(existingOpenOrder, productId, quantity);
+		if(existingOpenOrder == null) existingOpenOrder = openOrder();
 		BigDecimal amount = product.getPrice().multiply(new BigDecimal(quantity));
 		Set<LineItem> lineItems = existingOpenOrder.getLineitems();
 		if (lineItems == null ) lineItems = new HashSet<LineItem>();
@@ -91,6 +81,29 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		em.persist(lineItem);
 		System.out.println("EXITING addLineItem SERVICE -> " + existingOpenOrder.getVersion());
 		return existingOpenOrder;
+	}
+
+	private void checkVersion(Order order, long version) throws OrderModifiedException {
+		if(order.getVersion() != version)
+		{
+			System.out.println("Version not equal: " + order.getVersion() + "---"+ version);
+			throw new OrderModifiedException();
+		}
+		order.setVersion(version);
+	}
+
+	private void checkMaxQuantities(Order order, int productId, long quantity) throws InvalidQuantityException {
+		long sameProduct = quantity;
+		long total = quantity;
+		if(order != null && order.getLineitems() != null)
+		{
+			for(LineItem lineItem:order.getLineitems())
+			{
+				total += lineItem.getQuantity();
+				if(lineItem.getProductId() == productId) sameProduct += lineItem.getQuantity();
+			}
+		}
+		if(sameProduct > MAX_LINE_ITEM_QUANTITY || total > MAX_ORDER_QUANTITY) throw new InvalidQuantityException();
 	}
 
 	public Order openOrder()
