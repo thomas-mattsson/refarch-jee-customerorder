@@ -5,6 +5,9 @@ import java.net.URI;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -366,6 +369,83 @@ public class CustomerOrderResource {
 			throw updateFailure(e);
 		}
 		
+	}
+
+	@GET
+	@Path("/Orders/{orderId}/Summary")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getOrderSummary(@PathParam("orderId") int orderId) {
+		try {
+			AbstractCustomer customer = customerOrderServices.loadCustomer();
+			if (customer == null) throw new WebApplicationException(Status.NOT_FOUND);
+			Order order = findCustomerOrder(customer, orderId);
+			if (order == null) throw new WebApplicationException(Status.NOT_FOUND);
+			return Response.ok(buildOrderSummary(customer, order)).build();
+		} catch (CustomerDoesNotExistException e) {
+			throw new WebApplicationException(Status.NOT_FOUND);
+		} catch (GeneralPersistenceException e) {
+			throw new WebApplicationException(e);
+		}
+	}
+
+	private static Order findCustomerOrder(AbstractCustomer customer, int orderId) {
+		if (customer.getOpenOrder() != null && customer.getOpenOrder().getOrderId() == orderId) {
+			return customer.getOpenOrder();
+		}
+		if (customer.getOrders() != null) {
+			for (Order order : customer.getOrders()) {
+				if (order.getOrderId() == orderId) return order;
+			}
+		}
+		return null;
+	}
+
+	private static JSONObject buildOrderSummary(AbstractCustomer customer, Order order) {
+		JSONObject summary = new JSONObject();
+		summary.put("orderId", order.getOrderId());
+		summary.put("status", order.getStatus() == null ? null : order.getStatus().name());
+		summary.put("total", order.getTotal());
+		Date submitted = order.getSubmittedTime();
+		summary.put("submittedTime", submitted == null ? null : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS").format(submitted));
+		summary.put("customer", buildCustomerSummary(customer));
+		populateLinesSummary(summary, order);
+		return summary;
+	}
+
+	private static JSONObject buildCustomerSummary(AbstractCustomer customer) {
+		JSONObject json = new JSONObject();
+		json.put("name", customer.getName());
+		Address address = customer.getAddress();
+		if (address != null) {
+			json.put("city", address.getCity());
+			json.put("country", address.getCountry());
+		}
+		return json;
+	}
+
+	private static void populateLinesSummary(JSONObject summary, Order order) {
+		List<LineItem> items = new ArrayList<LineItem>();
+		if (order.getLineitems() != null) items.addAll(order.getLineitems());
+		Collections.sort(items, new Comparator<LineItem>() {
+			public int compare(LineItem a, LineItem b) {
+				return Integer.compare(a.getProductId(), b.getProductId());
+			}
+		});
+		JSONArray lines = new JSONArray();
+		long itemCount = 0;
+		for (LineItem li : items) {
+			JSONObject line = new JSONObject();
+			line.put("productId", li.getProductId());
+			line.put("name", li.getProduct() == null ? null : li.getProduct().getName());
+			line.put("quantity", li.getQuantity());
+			line.put("unitPrice", li.getProduct() == null ? null : li.getProduct().getPrice());
+			line.put("amount", li.getAmount());
+			lines.add(line);
+			itemCount += li.getQuantity();
+		}
+		summary.put("lineCount", items.size());
+		summary.put("itemCount", itemCount);
+		summary.put("lines", lines);
 	}
 
 }
