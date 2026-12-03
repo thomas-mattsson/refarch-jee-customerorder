@@ -3,6 +3,9 @@ package org.pwte.example.resources;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -305,6 +308,91 @@ public class CustomerOrderResource {
 			filtered.add(order);
 		}
 		return filtered;
+	}
+
+	@GET
+	@Path("/Orders/{orderId}/Summary")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getOrderSummary(@PathParam("orderId") int orderId)
+	{
+		try {
+			AbstractCustomer customer = customerOrderServices.loadCustomer();
+			Order targetOrder = null;
+			if (customer.getOpenOrder() != null && customer.getOpenOrder().getOrderId() == orderId) {
+				targetOrder = customer.getOpenOrder();
+			} else if (customer.getOrders() != null) {
+				for (Order order : customer.getOrders()) {
+					if (order.getOrderId() == orderId) {
+						targetOrder = order;
+						break;
+					}
+				}
+			}
+			if (targetOrder == null) {
+				throw new WebApplicationException(Response.Status.NOT_FOUND);
+			}
+
+			JSONObject summary = new JSONObject();
+			summary.put("orderId", targetOrder.getOrderId());
+			summary.put("status", targetOrder.getStatus() != null ? targetOrder.getStatus().name() : null);
+			summary.put("total", targetOrder.getTotal());
+
+			if (targetOrder.getSubmittedTime() != null) {
+				SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
+				summary.put("submittedTime", dateFormat.format(targetOrder.getSubmittedTime()));
+			} else {
+				summary.put("submittedTime", null);
+			}
+
+			long itemCount = 0;
+			int lineCount = 0;
+			List<LineItem> sortedLines = new ArrayList<LineItem>();
+			if (targetOrder.getLineitems() != null) {
+				lineCount = targetOrder.getLineitems().size();
+				sortedLines.addAll(targetOrder.getLineitems());
+				for (LineItem li : targetOrder.getLineitems()) {
+					itemCount += li.getQuantity();
+				}
+			}
+			summary.put("lineCount", lineCount);
+			summary.put("itemCount", itemCount);
+
+			JSONObject customerJson = new JSONObject();
+			customerJson.put("name", customer.getName());
+			if (customer.getAddress() != null) {
+				customerJson.put("city", customer.getAddress().getCity());
+				customerJson.put("country", customer.getAddress().getCountry());
+			}
+			summary.put("customer", customerJson);
+
+			Collections.sort(sortedLines, new Comparator<LineItem>() {
+				public int compare(LineItem o1, LineItem o2) {
+					return Integer.valueOf(o1.getProductId()).compareTo(Integer.valueOf(o2.getProductId()));
+				}
+			});
+
+			JSONArray linesJson = new JSONArray();
+			for (LineItem li : sortedLines) {
+				JSONObject lineJson = new JSONObject();
+				lineJson.put("productId", li.getProductId());
+				lineJson.put("name", li.getProduct() != null ? li.getProduct().getName() : null);
+				lineJson.put("quantity", li.getQuantity());
+				lineJson.put("unitPrice", li.getProduct() != null ? li.getProduct().getPrice() : null);
+				lineJson.put("amount", li.getAmount());
+				linesJson.add(lineJson);
+			}
+			summary.put("lines", linesJson);
+
+			return Response.ok(summary).build();
+		} catch (WebApplicationException e) {
+			throw e;
+		} catch (CustomerDoesNotExistException e) {
+			throw new WebApplicationException(Response.Status.NOT_FOUND);
+		} catch (GeneralPersistenceException e) {
+			throw new WebApplicationException(e);
+		} catch (Exception e) {
+			throw new WebApplicationException(e);
+		}
 	}
 
 	@GET
