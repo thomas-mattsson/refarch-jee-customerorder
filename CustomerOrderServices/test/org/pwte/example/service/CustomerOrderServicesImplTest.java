@@ -373,6 +373,86 @@ public class CustomerOrderServicesImplTest {
         assertNull(customer.getOpenOrder());
     }
 
+
+    // ------------------------------------------------------------------------------ submit discounts
+
+    private Order submitWith(AbstractCustomer c, String total) throws Exception {
+        when(query.getSingleResult()).thenReturn(c);
+        Order order = new Order();
+        order.setStatus(Order.Status.OPEN);
+        order.setVersion(1);
+        order.setCustomer(c);
+        order.setTotal(new BigDecimal(total));
+        c.setOpenOrder(order);
+        lineItemIn(order, 1, 1, "1");
+        service.submit(1);
+        return order;
+    }
+
+    private BusinessCustomer business(String volumeDiscount) {
+        BusinessCustomer b = new BusinessCustomer();
+        b.setUser("bob");
+        b.setVolumeDiscount(volumeDiscount);
+        return b;
+    }
+
+    private ResidentialCustomer residential(String frequent) {
+        customer.setFrequentCustomer(frequent);
+        return customer;
+    }
+
+    @Test
+    public void businessVolumeDiscountCustomerGetsTenPercentFromOneHundred() throws Exception {
+        assertEquals(new BigDecimal("90.00"), submitWith(business("Y"), "100.00").getTotal());
+        assertEquals(new BigDecimal("224.55"), submitWith(business("Y"), "249.50").getTotal());
+    }
+
+    @Test
+    public void businessDiscountIsRoundedHalfUp() throws Exception {
+        assertEquals(new BigDecimal("90.05"), submitWith(business("Y"), "100.05").getTotal());
+        assertEquals(new BigDecimal("100.04"), submitWith(business("Y"), "111.15").getTotal());
+    }
+
+    @Test
+    public void businessCustomerBelowOneHundredOrWithoutFlagKeepsTheTotal() throws Exception {
+        assertEquals(new BigDecimal("99.99"), submitWith(business("Y"), "99.99").getTotal());
+        assertEquals(new BigDecimal("500.00"), submitWith(business("N"), "500.00").getTotal());
+    }
+
+    @Test
+    public void frequentResidentialCustomerGetsFivePercentFromFifty() throws Exception {
+        assertEquals(new BigDecimal("47.50"), submitWith(residential("Y"), "50.00").getTotal());
+    }
+
+    @Test
+    public void residentialDiscountIsRoundedHalfUp() throws Exception {
+        assertEquals(new BigDecimal("57.00"), submitWith(residential("Y"), "60.00").getTotal());
+        assertEquals(new BigDecimal("47.60"), submitWith(residential("Y"), "50.10").getTotal());
+        assertEquals(new BigDecimal("52.38"), submitWith(residential("Y"), "55.14").getTotal());
+    }
+
+    @Test
+    public void residentialCustomerBelowFiftyOrNotFrequentKeepsTheTotal() throws Exception {
+        assertEquals(new BigDecimal("49.99"), submitWith(residential("Y"), "49.99").getTotal());
+        assertEquals(new BigDecimal("500.00"), submitWith(residential("N"), "500.00").getTotal());
+    }
+
+    @Test
+    public void noDiscountWhenTheSubmitFails() throws Exception {
+        Order order = openOrder(3);
+        order.setTotal(new BigDecimal("200.00"));
+        customer.setFrequentCustomer("Y");
+        lineItemIn(order, 1, 1, "1");
+        try {
+            service.submit(2);
+            fail();
+        } catch (OrderModifiedException expected) {
+            assertEquals(new BigDecimal("200.00"), order.getTotal());
+        }
+    }
+
+
+
     // ------------------------------------------------------------------------------- removeLineItem
 
     @Test(expected = ProductDoesNotExistException.class)

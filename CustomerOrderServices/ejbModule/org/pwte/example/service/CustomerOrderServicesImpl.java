@@ -1,6 +1,7 @@
 package org.pwte.example.service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -152,6 +153,24 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		existingOpenOrder.setStatus(Order.Status.SUBMITTED);
 		existingOpenOrder.setSubmittedTime(new Date());
 		customer.setOpenOrder(null);
+		applyDiscount(customer, existingOpenOrder);
+	}
+
+	private void applyDiscount(AbstractCustomer customer, Order order) {
+		BigDecimal total = order.getTotal();
+		int percent = discountPercent(customer, total);
+		if(percent == 0) return;
+		BigDecimal factor = new BigDecimal(100 - percent).movePointLeft(2);
+		order.setTotal(total.multiply(factor).setScale(2, RoundingMode.HALF_UP));
+	}
+
+	private int discountPercent(AbstractCustomer customer, BigDecimal total) {
+		if(total == null) return 0;
+		if(customer instanceof BusinessCustomer && ((BusinessCustomer)customer).isVolumeDiscount()
+				&& total.compareTo(new BigDecimal("100.00")) >= 0) return 10;
+		if(customer instanceof ResidentialCustomer && ((ResidentialCustomer)customer).isFrequentCustomer()
+				&& total.compareTo(new BigDecimal("50.00")) >= 0) return 5;
+		return 0;
 	}
 
 	
