@@ -434,6 +434,122 @@ public class CustomerOrderServicesImplTest {
         assertTrue(!order.getSubmittedTime().before(before));
         assertNull(customer.getOpenOrder());
     }
+    // ------------------------------------------------------------------------------ submit discounts
+
+    private BusinessCustomer businessCustomer(String volumeDiscount) {
+        BusinessCustomer business = new BusinessCustomer();
+        business.setUser("bob");
+        business.setVolumeDiscount(volumeDiscount);
+        when(query.getSingleResult()).thenReturn(business);
+        return business;
+    }
+
+    private Order submittableOrder(AbstractCustomer owner, String total) {
+        Order order = new Order();
+        order.setOrderId(7);
+        order.setStatus(Order.Status.OPEN);
+        order.setTotal(new BigDecimal(total));
+        order.setVersion(3);
+        order.setCustomer(owner);
+        owner.setOpenOrder(order);
+        lineItemIn(order, 1, 1, total);
+        return order;
+    }
+
+    @Test
+    public void submitGivesAVolumeDiscountCustomerTenPercentOffAtExactly100() throws Exception {
+        Order order = submittableOrder(businessCustomer("Y"), "100.00");
+        service.submit(3);
+        assertEquals(new BigDecimal("90.00"), order.getTotal());
+        assertEquals(Order.Status.SUBMITTED, order.getStatus());
+    }
+
+    @Test
+    public void submitGivesAVolumeDiscountCustomerTenPercentOffAbove100() throws Exception {
+        Order order = submittableOrder(businessCustomer("Y"), "250.50");
+        service.submit(3);
+        assertEquals(new BigDecimal("225.45"), order.getTotal());
+    }
+
+    @Test
+    public void submitRoundsTheVolumeDiscountedTotalHalfUp() throws Exception {
+        Order order = submittableOrder(businessCustomer("Y"), "100.05");
+        service.submit(3);
+        // 100.05 * 0.9 = 90.045
+        assertEquals(new BigDecimal("90.05"), order.getTotal());
+    }
+
+    @Test
+    public void submitGivesNoVolumeDiscountBelow100() throws Exception {
+        Order order = submittableOrder(businessCustomer("Y"), "99.99");
+        service.submit(3);
+        assertEquals(new BigDecimal("99.99"), order.getTotal());
+    }
+
+    @Test
+    public void submitGivesNoVolumeDiscountWithoutTheFlag() throws Exception {
+        for (String flag : new String[] {"N", null}) {
+            Order order = submittableOrder(businessCustomer(flag), "500.00");
+            service.submit(3);
+            assertEquals(new BigDecimal("500.00"), order.getTotal());
+        }
+    }
+
+    @Test
+    public void submitGivesAFrequentResidentialCustomerFivePercentOffAtExactly50() throws Exception {
+        customer.setFrequentCustomer("Y");
+        Order order = submittableOrder(customer, "50.00");
+        service.submit(3);
+        assertEquals(new BigDecimal("47.50"), order.getTotal());
+        assertEquals(Order.Status.SUBMITTED, order.getStatus());
+    }
+
+    @Test
+    public void submitRoundsTheFrequentCustomerTotalHalfUp() throws Exception {
+        customer.setFrequentCustomer("Y");
+        Order order = submittableOrder(customer, "50.10");
+        service.submit(3);
+        // 50.10 * 0.95 = 47.595
+        assertEquals(new BigDecimal("47.60"), order.getTotal());
+    }
+
+    @Test
+    public void submitGivesNoFrequentCustomerDiscountBelow50() throws Exception {
+        customer.setFrequentCustomer("Y");
+        Order order = submittableOrder(customer, "49.99");
+        service.submit(3);
+        assertEquals(new BigDecimal("49.99"), order.getTotal());
+    }
+
+    @Test
+    public void submitGivesNoDiscountToAResidentialCustomerThatIsNotFrequent() throws Exception {
+        customer.setFrequentCustomer("N");
+        Order order = submittableOrder(customer, "500.00");
+        service.submit(3);
+        assertEquals(new BigDecimal("500.00"), order.getTotal());
+    }
+
+    @Test
+    public void submitDoesNotDiscountWhenTheSubmitFails() throws Exception {
+        BusinessCustomer business = businessCustomer("Y");
+        Order order = submittableOrder(business, "200.00");
+        try {
+            service.submit(2);
+            fail();
+        } catch (OrderModifiedException expected) {
+            assertEquals(new BigDecimal("200.00"), order.getTotal());
+            assertEquals(Order.Status.OPEN, order.getStatus());
+        }
+        order.setLineitems(new HashSet<LineItem>());
+        try {
+            service.submit(3);
+            fail();
+        } catch (NoLineItemsException expected) {
+            assertEquals(new BigDecimal("200.00"), order.getTotal());
+        }
+    }
+
+
 
     // ------------------------------------------------------------------------------- removeLineItem
 
