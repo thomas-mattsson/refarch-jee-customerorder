@@ -150,9 +150,24 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		if(existingOpenOrder.getLineitems() == null || existingOpenOrder.getLineitems().size() <= 0 )
 			throw new NoLineItemsException();
 		
+		applyDiscount(customer, existingOpenOrder);
 		existingOpenOrder.setStatus(Order.Status.SUBMITTED);
 		existingOpenOrder.setSubmittedTime(new Date());
 		customer.setOpenOrder(null);
+	}
+
+	private void applyDiscount(AbstractCustomer customer, Order order) {
+		BigDecimal total = order.getTotal();
+		if (total == null) return;
+		if (customer instanceof BusinessCustomer && ((BusinessCustomer) customer).isVolumeDiscount()) {
+			if (total.compareTo(new BigDecimal("100")) >= 0) {
+				order.setTotal(total.multiply(new BigDecimal("0.90")).setScale(2, BigDecimal.ROUND_HALF_UP));
+			}
+		} else if (customer instanceof ResidentialCustomer && ((ResidentialCustomer) customer).isFrequentCustomer()) {
+			if (total.compareTo(new BigDecimal("50")) >= 0) {
+				order.setTotal(total.multiply(new BigDecimal("0.95")).setScale(2, BigDecimal.ROUND_HALF_UP));
+			}
+		}
 	}
 
 	
