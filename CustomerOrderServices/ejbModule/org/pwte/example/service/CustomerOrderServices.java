@@ -14,6 +14,7 @@ import org.pwte.example.exception.InvalidQuantityException;
 import org.pwte.example.exception.NoLineItemsException;
 import org.pwte.example.exception.OrderModifiedException;
 import org.pwte.example.exception.OrderNotOpenException;
+import org.pwte.example.exception.OrderNotSubmittableException;
 import org.pwte.example.exception.ProductDoesNotExistException;
 
 public interface CustomerOrderServices {
@@ -53,6 +54,13 @@ public interface CustomerOrderServices {
 	public Order addLineItem(LineItem lineItem) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, GeneralPersistenceException, InvalidQuantityException, OrderModifiedException; 
 
 	public Order removeLineItem(int productId,long version ) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException;
+
+	/**
+	 * Removes the given quantity of a line item. If the quantity is smaller than the quantity of the line item, the
+	 * line item stays with the reduced quantity and amount; otherwise the line item is removed.
+	 * @throws InvalidQuantityException if quantity is 0 or less
+	 */
+	public Order removeLineItem(int productId,long version,long quantity) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException, InvalidQuantityException;
 	/**
 	 * @param customerId
 	 * @throws CustomerDoesNotExistException
@@ -60,7 +68,7 @@ public interface CustomerOrderServices {
 	 * @throws NoLineItemsException
 	 * @throws GeneralPersistenceException
 	 */
-	public void submit(long version) throws CustomerDoesNotExistException, OrderNotOpenException, NoLineItemsException, GeneralPersistenceException,OrderModifiedException ;
+	public void submit(long version) throws CustomerDoesNotExistException, OrderNotOpenException, NoLineItemsException, GeneralPersistenceException,OrderModifiedException, OrderNotSubmittableException ;
 
 	public Set<Order> loadCustomerHistory()throws CustomerDoesNotExistException,GeneralPersistenceException;
 	

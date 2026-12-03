@@ -40,6 +40,7 @@ import org.pwte.example.exception.GeneralPersistenceException;
 import org.pwte.example.exception.InvalidQuantityException;
 import org.pwte.example.exception.NoLineItemsException;
 import org.pwte.example.exception.OrderModifiedException;
+import org.pwte.example.exception.OrderNotSubmittableException;
 import org.pwte.example.exception.ProductDoesNotExistException;
 import org.pwte.example.service.CustomerOrderServices;
 
@@ -270,7 +271,85 @@ public class CustomerOrderResourceTest {
         }
     }
 
+    @Test
+    public void removeLineItemWithAQuantityPassesItToTheService() throws Exception {
+        Order result = order(6);
+        when(services.removeLineItem(3, 5L, 2L)).thenReturn(result);
+        header("If-Match", "5");
+
+        Response response = resource.removeLineItem(3, 2, headers);
+
+        assertEquals(200, response.getStatus());
+        assertSame(result, response.getEntity());
+        assertEquals(6L, response.getMetadata().getFirst("ETag"));
+        verify(services, never()).removeLineItem(anyInt(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithoutAQuantityUsesTheServiceCallWithoutQuantity() throws Exception {
+        when(services.removeLineItem(3, 5L)).thenReturn(order(6));
+        header("If-Match", "5");
+        assertEquals(200, resource.removeLineItem(3, null, headers).getStatus());
+        verify(services, never()).removeLineItem(anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithAQuantityOfZeroOrLessIsBadRequestAndDoesNotCallTheService() throws Exception {
+        header("If-Match", "5");
+        for (int quantity : new int[] {0, -1}) {
+            try {
+                resource.removeLineItem(3, quantity, headers);
+                fail("expected 400 for quantity " + quantity);
+            } catch (WebApplicationException e) {
+                assertEquals(400, statusOf(e));
+            }
+        }
+        verify(services, never()).removeLineItem(anyInt(), anyLong(), anyLong());
+        verify(services, never()).removeLineItem(anyInt(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithAQuantityButWithoutIfMatchIsPreconditionFailed() throws Exception {
+        header("If-Match", null);
+        assertEquals(412, resource.removeLineItem(3, 2, headers).getStatus());
+        verify(services, never()).removeLineItem(anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithAQuantityMapsServiceExceptionsToStatusCodes() throws Exception {
+        header("If-Match", "5");
+        Object[][] cases = {
+            {new CustomerDoesNotExistException(), 404},
+            {new ProductDoesNotExistException(), 404},
+            {new InvalidQuantityException(), 400},
+            {new OrderModifiedException(), 412},
+            {new NoLineItemsException(), 500},
+        };
+        for (Object[] c : cases) {
+            doThrow((Throwable) c[0]).when(services).removeLineItem(3, 5L, 2L);
+            try {
+                resource.removeLineItem(3, 2, headers);
+                fail("expected " + c[0]);
+            } catch (WebApplicationException e) {
+                assertEquals(c[0].getClass().getSimpleName(), c[1], statusOf(e));
+            }
+        }
+    }
+
     // ------------------------------------------------------------------------------------ submitOrder
+
+    @Test
+    public void submitOrderMapsARejectedOrderToBadRequestWithTheMessage() throws Exception {
+        header("If-Match", "9");
+        doThrow(new OrderNotSubmittableException("too small")).when(services).submit(9L);
+        try {
+            resource.submitOrder(headers);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+            assertEquals("too small", e.getResponse().getEntity());
+        }
+    }
 
     @Test
     public void submitOrderWithoutIfMatchIsPreconditionFailed() throws Exception {
