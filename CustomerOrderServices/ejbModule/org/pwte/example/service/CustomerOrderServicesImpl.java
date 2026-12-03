@@ -29,6 +29,7 @@ import org.pwte.example.exception.NoLineItemsException;
 import org.pwte.example.exception.OrderAlreadyOpenException;
 import org.pwte.example.exception.OrderModifiedException;
 import org.pwte.example.exception.OrderNotOpenException;
+import org.pwte.example.exception.OrderNotSubmittableException;
 import org.pwte.example.exception.ProductDoesNotExistException;
 
 @Stateless
@@ -46,6 +47,7 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	static final BigDecimal VOLUME_DISCOUNT_RATE = new BigDecimal("0.10");
 	static final BigDecimal FREQUENT_CUSTOMER_THRESHOLD = new BigDecimal("50.00");
 	static final BigDecimal FREQUENT_CUSTOMER_RATE = new BigDecimal("0.05");
+	static final BigDecimal MINIMUM_ORDER_TOTAL = new BigDecimal("10.00");
 	static final int MAX_DESCRIPTION_LENGTH = 200;
 	static final int MIN_HOUSEHOLD_SIZE = 1;
 	static final int MAX_HOUSEHOLD_SIZE = 10;
@@ -141,7 +143,7 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	}
 
 	public void submit(long version) throws CustomerDoesNotExistException,
-			OrderNotOpenException, NoLineItemsException,GeneralPersistenceException, OrderModifiedException {
+			OrderNotOpenException, NoLineItemsException,GeneralPersistenceException, OrderModifiedException, OrderNotSubmittableException {
 		AbstractCustomer customer = loadCustomer();
 		Order existingOpenOrder = customer.getOpenOrder();
 		if(existingOpenOrder == null || existingOpenOrder.getStatus() != Order.Status.OPEN)
@@ -161,6 +163,10 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		}
 		if(existingOpenOrder.getLineitems() == null || existingOpenOrder.getLineitems().size() <= 0 )
 			throw new NoLineItemsException();
+		if(existingOpenOrder.getTotal() == null || existingOpenOrder.getTotal().compareTo(MINIMUM_ORDER_TOTAL) < 0)
+			throw new OrderNotSubmittableException("The total of the order is less than the minimum of " + MINIMUM_ORDER_TOTAL);
+		if(customer.getAddress() == null)
+			throw new OrderNotSubmittableException("The customer has no address");
 		
 		existingOpenOrder.setStatus(Order.Status.SUBMITTED);
 		existingOpenOrder.setSubmittedTime(new Date());
@@ -191,6 +197,15 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	
 
 	public Order removeLineItem(int productId,long version) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException {
+		try {
+			return removeLineItem(productId, version, Long.MAX_VALUE);
+		} catch (InvalidQuantityException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	public Order removeLineItem(int productId,long version,long quantity) throws CustomerDoesNotExistException, OrderNotOpenException, ProductDoesNotExistException, NoLineItemsException, GeneralPersistenceException, OrderModifiedException, InvalidQuantityException {
+		if(quantity <= 0) throw new InvalidQuantityException();
 		Product product = em.find(Product.class,productId);
 		if(product == null) throw new ProductDoesNotExistException();
 		
@@ -216,6 +231,12 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		{
 			if(lineItem.getProductId() == productId)
 			{
+				if(quantity < lineItem.getQuantity())
+				{
+					lineItem.setQuantity(lineItem.getQuantity() - quantity);
+					lineItem.setAmount(lineItem.getAmount().subtract(product.getPrice().multiply(new BigDecimal(quantity))));
+					return existingOpenOrder;
+				}
 				lineItems.remove(lineItem);
 				existingOpenOrder.setLineitems(lineItems);
 				em.remove(lineItem);

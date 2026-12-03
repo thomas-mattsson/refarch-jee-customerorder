@@ -41,6 +41,7 @@ import org.pwte.example.exception.GeneralPersistenceException;
 import org.pwte.example.exception.InvalidQuantityException;
 import org.pwte.example.exception.NoLineItemsException;
 import org.pwte.example.exception.OrderModifiedException;
+import org.pwte.example.exception.OrderNotSubmittableException;
 import org.pwte.example.exception.ProductDoesNotExistException;
 import org.pwte.example.service.CustomerOrderServices;
 
@@ -251,6 +252,43 @@ public class CustomerOrderResourceTest {
     }
 
     @Test
+    public void removeLineItemWithAQuantityPassesItToTheService() throws Exception {
+        Order result = order(6);
+        when(services.removeLineItem(3, 5L, 2L)).thenReturn(result);
+        header("If-Match", "5");
+
+        Response response = resource.removeLineItem(3, headers, "2");
+
+        assertEquals(200, response.getStatus());
+        assertSame(result, response.getEntity());
+        assertEquals(6L, response.getMetadata().getFirst("ETag"));
+        verify(services, never()).removeLineItem(anyInt(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithAQuantityWithoutIfMatchIsPreconditionFailed() throws Exception {
+        header("If-Match", null);
+        assertEquals(412, resource.removeLineItem(3, headers, "2").getStatus());
+        verify(services, never()).removeLineItem(anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    public void removeLineItemWithAnInvalidQuantityIsBadRequest() throws Exception {
+        header("If-Match", "5");
+        assertEquals(400, resource.removeLineItem(3, headers, "abc").getStatus());
+        doThrow(new InvalidQuantityException()).when(services).removeLineItem(3, 5L, 0L);
+        doThrow(new InvalidQuantityException()).when(services).removeLineItem(3, 5L, -1L);
+        for (String quantity : new String[] {"0", "-1"}) {
+            try {
+                resource.removeLineItem(3, headers, quantity);
+                fail();
+            } catch (WebApplicationException e) {
+                assertEquals(400, statusOf(e));
+            }
+        }
+    }
+
+    @Test
     public void removeLineItemMapsServiceExceptionsToStatusCodes() throws Exception {
         header("If-Match", "5");
         Object[][] cases = {
@@ -293,6 +331,7 @@ public class CustomerOrderResourceTest {
             {new CustomerDoesNotExistException(), 404},
             {new OrderModifiedException(), 412},
             {new NoLineItemsException(), 500},
+            {new OrderNotSubmittableException("The total of the order is less than the minimum"), 400},
         };
         for (Object[] c : cases) {
             doThrow((Throwable) c[0]).when(services).submit(9L);
