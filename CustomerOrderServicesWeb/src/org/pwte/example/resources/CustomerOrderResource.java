@@ -212,6 +212,18 @@ public class CustomerOrderResource {
 	}
 
 	@GET
+	@Path("/Orders/{orderId}/Summary")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getOrderSummary(@PathParam("orderId") int orderId)
+	{
+		AbstractCustomer customer;
+		try { customer = customerOrderServices.loadCustomer(); } catch (Exception e) { throw failure(e); }
+		Order order = OrderSummary.find(customer, orderId);
+		if(order == null) throw new WebApplicationException(Status.NOT_FOUND);
+		return Response.ok(OrderSummary.of(customer, order)).build();
+	}
+
+	@GET
 	@Produces(MediaType.APPLICATION_JSON)
 	@Path("/TypeForm")
 	public Response getCustomerFormMeta()
