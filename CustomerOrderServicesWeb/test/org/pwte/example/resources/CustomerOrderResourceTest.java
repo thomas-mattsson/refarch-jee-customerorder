@@ -350,6 +350,115 @@ public class CustomerOrderResourceTest {
             assertEquals(500, statusOf(e));
         }
     }
+    // ------------------------------------------------------------------------- getOrderHistory filters
+
+    private Order historyOrder(int id, Order.Status status, String total, Long submitted) {
+        Order order = order(1);
+        order.setOrderId(id);
+        order.setStatus(status);
+        order.setTotal(total == null ? null : new java.math.BigDecimal(total));
+        order.setSubmittedTime(submitted == null ? null : new Date(submitted));
+        return order;
+    }
+
+    private static final long T = 1_700_000_000_000L;
+
+    private Set<Order> filtered(String status, String minTotal, String since) throws Exception {
+        Set<Order> all = new java.util.LinkedHashSet<Order>();
+        all.add(historyOrder(1, Order.Status.OPEN, "10.00", null));
+        all.add(historyOrder(2, Order.Status.SUBMITTED, "99.99", T));
+        all.add(historyOrder(3, Order.Status.SHIPPED, "100", T + 1000));
+        all.add(historyOrder(4, Order.Status.CLOSED, "250.50", T - 1000));
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date(T));
+        when(services.loadCustomerHistory()).thenReturn(all);
+        header("If-Modified-Since", null);
+        Response response = resource.getOrderHistory(headers, status, minTotal, since);
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        Set<Order> result = (Set<Order>) response.getEntity();
+        return result;
+    }
+
+    private static List<Integer> ids(Set<Order> orders) {
+        java.util.ArrayList<Integer> ids = new java.util.ArrayList<Integer>();
+        for (Order o : orders) {
+            ids.add(o.getOrderId());
+        }
+        return ids;
+    }
+
+    private void assertBadRequest(String status, String minTotal, String since) throws Exception {
+        header("If-Modified-Since", null);
+        try {
+            resource.getOrderHistory(headers, status, minTotal, since);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
+    @Test
+    public void historyWithoutFiltersReturnsAllOrders() throws Exception {
+        assertEquals(Arrays.asList(1, 2, 3, 4), ids(filtered(null, null, null)));
+    }
+
+    @Test
+    public void historyFiltersByStatusIgnoringCase() throws Exception {
+        assertEquals(Arrays.asList(3), ids(filtered("SHIPPED", null, null)));
+        assertEquals(Arrays.asList(2), ids(filtered("submitted", null, null)));
+    }
+
+    @Test
+    public void historyFiltersByMinimumTotalInclusive() throws Exception {
+        assertEquals(Arrays.asList(3, 4), ids(filtered(null, "100", null)));
+        assertEquals(Arrays.asList(2, 3, 4), ids(filtered(null, "99.99", null)));
+    }
+
+    @Test
+    public void historyFiltersBySubmitTimeInclusiveAndSkipsUnsubmittedOrders() throws Exception {
+        assertEquals(Arrays.asList(2, 3), ids(filtered(null, null, formatted(T))));
+    }
+
+    @Test
+    public void historyCombinesFilters() throws Exception {
+        assertEquals(Arrays.asList(3), ids(filtered("shipped", "50", formatted(T))));
+        assertTrue(filtered("OPEN", "50", null).isEmpty());
+    }
+
+    @Test
+    public void historyRejectsUnreadableFiltersWithBadRequest() throws Exception {
+        assertBadRequest("PENDING", null, null);
+        assertBadRequest(null, "abc", null);
+        assertBadRequest(null, null, "yesterday");
+        assertBadRequest(null, null, formatted(T) + "xyz");
+        assertBadRequest("OPEN", "1", "bad");
+    }
+
+    @Test
+    public void historyIsNotModifiedBeforeFiltering() throws Exception {
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date(T));
+        header("If-Modified-Since", formatted(T));
+        assertEquals(304, resource.getOrderHistory(headers, "OPEN", "1", formatted(T)).getStatus());
+        verify(services, never()).loadCustomerHistory();
+    }
+
+    @Test
+    public void historyFiltersApplyWhenTheClientCopyIsOlder() throws Exception {
+        Set<Order> all = new HashSet<Order>();
+        all.add(historyOrder(1, Order.Status.OPEN, "10", null));
+        all.add(historyOrder(2, Order.Status.CLOSED, "10", null));
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date(T));
+        when(services.loadCustomerHistory()).thenReturn(all);
+        header("If-Modified-Since", formatted(T - 5000));
+        Response response = resource.getOrderHistory(headers, "closed", null, null);
+        assertEquals(200, response.getStatus());
+        assertEquals(new Date(T), response.getMetadata().getFirst("Last-Modified"));
+        @SuppressWarnings("unchecked")
+        Set<Order> result = (Set<Order>) response.getEntity();
+        assertEquals(Arrays.asList(2), ids(result));
+    }
+
+
 
     // ----------------------------------------------------------------------------- getCustomerFormMeta
 

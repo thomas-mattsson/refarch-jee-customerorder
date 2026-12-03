@@ -19,6 +19,7 @@ import javax.ws.rs.PUT;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
+import javax.ws.rs.QueryParam;
 import javax.ws.rs.WebApplicationException;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.HttpHeaders;
@@ -183,11 +184,20 @@ public class CustomerOrderResource {
 		}
 	}
 	
+	public Response getOrderHistory(HttpHeaders headers)
+	{
+		return getOrderHistory(headers, null, null, null);
+	}
+
 	@GET
 	@Path("/Orders")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response getOrderHistory(@Context HttpHeaders headers)
+	public Response getOrderHistory(@Context HttpHeaders headers,
+			@QueryParam("status") String status,
+			@QueryParam("minTotal") String minTotal,
+			@QueryParam("since") String since)
 	{
+		OrderHistoryFilter filter = OrderHistoryFilter.of(status, minTotal, since);
 		try {
 			Date lastModified = customerOrderServices.getOrderHistoryLastUpdatedTime();
 			List<String> matchHeaders = headers.getRequestHeader("If-Modified-Since");
@@ -196,21 +206,13 @@ public class CustomerOrderResource {
 			{
 				SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
 				Date headerDate = dateFormat.parse(matchHeaders.get(0));
-				if(headerDate.getTime() < lastModified.getTime())
-				{
-					Set<Order> orders = customerOrderServices.loadCustomerHistory();
-					return Response.ok(orders).lastModified(lastModified).build();
-				}
-				else
+				if(headerDate.getTime() >= lastModified.getTime())
 				{
 					return Response.notModified().build();
 				}
 			}
-			else
-			{
-				Set<Order> orders = customerOrderServices.loadCustomerHistory();
-				return Response.ok(orders).lastModified(lastModified).build();
-			}
+			Set<Order> orders = filter.apply(customerOrderServices.loadCustomerHistory());
+			return Response.ok(orders).lastModified(lastModified).build();
 			
 		} catch (CustomerDoesNotExistException e) {
 			throw new WebApplicationException(Status.NOT_FOUND);
