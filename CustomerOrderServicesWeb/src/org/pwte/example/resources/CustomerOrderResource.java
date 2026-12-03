@@ -1,9 +1,12 @@
 package org.pwte.example.resources;
 
+import java.math.BigDecimal;
 import java.net.URI;
+import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -19,6 +22,7 @@ import javax.ws.rs.PUT;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
+import javax.ws.rs.QueryParam;
 import javax.ws.rs.WebApplicationException;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.HttpHeaders;
@@ -186,7 +190,10 @@ public class CustomerOrderResource {
 	@GET
 	@Path("/Orders")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response getOrderHistory(@Context HttpHeaders headers)
+	public Response getOrderHistory(@Context HttpHeaders headers,
+			@QueryParam("status") String status,
+			@QueryParam("minTotal") String minTotal,
+			@QueryParam("since") String since)
 	{
 		try {
 			Date lastModified = customerOrderServices.getOrderHistoryLastUpdatedTime();
@@ -196,27 +203,76 @@ public class CustomerOrderResource {
 			{
 				SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
 				Date headerDate = dateFormat.parse(matchHeaders.get(0));
-				if(headerDate.getTime() < lastModified.getTime())
-				{
-					Set<Order> orders = customerOrderServices.loadCustomerHistory();
-					return Response.ok(orders).lastModified(lastModified).build();
-				}
-				else
+				if(lastModified != null && headerDate.getTime() >= lastModified.getTime())
 				{
 					return Response.notModified().build();
 				}
 			}
-			else
-			{
-				Set<Order> orders = customerOrderServices.loadCustomerHistory();
+
+			Order.Status statusFilter = null;
+			if (status != null) {
+				try {
+					statusFilter = Order.Status.valueOf(status.toUpperCase());
+				} catch (IllegalArgumentException e) {
+					return Response.status(Status.BAD_REQUEST).build();
+				}
+			}
+
+			BigDecimal minTotalFilter = null;
+			if (minTotal != null) {
+				try {
+					minTotalFilter = new BigDecimal(minTotal);
+				} catch (Exception e) {
+					return Response.status(Status.BAD_REQUEST).build();
+				}
+			}
+
+			Date sinceFilter = null;
+			if (since != null) {
+				try {
+					SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
+					dateFormat.setLenient(false);
+					ParsePosition pos = new ParsePosition(0);
+					sinceFilter = dateFormat.parse(since, pos);
+					if (sinceFilter == null || pos.getIndex() != since.length()) {
+						return Response.status(Status.BAD_REQUEST).build();
+					}
+				} catch (Exception e) {
+					return Response.status(Status.BAD_REQUEST).build();
+				}
+			}
+
+			Set<Order> orders = customerOrderServices.loadCustomerHistory();
+			if (statusFilter == null && minTotalFilter == null && sinceFilter == null) {
 				return Response.ok(orders).lastModified(lastModified).build();
 			}
+
+			Set<Order> filteredOrders = new HashSet<Order>();
+			for (Order order : orders) {
+				if (statusFilter != null && order.getStatus() != statusFilter) {
+					continue;
+				}
+				if (minTotalFilter != null && (order.getTotal() == null || order.getTotal().compareTo(minTotalFilter) < 0)) {
+					continue;
+				}
+				if (sinceFilter != null && (order.getSubmittedTime() == null || order.getSubmittedTime().getTime() < sinceFilter.getTime())) {
+					continue;
+				}
+				filteredOrders.add(order);
+			}
+
+			return Response.ok(filteredOrders).lastModified(lastModified).build();
 			
 		} catch (CustomerDoesNotExistException e) {
 			throw new WebApplicationException(Status.NOT_FOUND);
 		} catch (Exception e) {
 			throw new WebApplicationException();
 		}
+	}
+
+	public Response getOrderHistory(HttpHeaders headers)
+	{
+		return getOrderHistory(headers, null, null, null);
 	}
 
 	@GET
