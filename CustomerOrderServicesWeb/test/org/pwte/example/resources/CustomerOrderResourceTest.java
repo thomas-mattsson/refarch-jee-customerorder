@@ -15,6 +15,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -349,6 +350,203 @@ public class CustomerOrderResourceTest {
         } catch (WebApplicationException e) {
             assertEquals(500, statusOf(e));
         }
+    }
+
+    @Test
+    public void getOrderHistoryFiltersByStatusCaseInsensitively() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        Order openOrder = order(1);
+        openOrder.setStatus(Order.Status.OPEN);
+        Order submittedOrder = order(2);
+        submittedOrder.setStatus(Order.Status.SUBMITTED);
+        Order shippedOrder = order(3);
+        shippedOrder.setStatus(Order.Status.SHIPPED);
+        Order closedOrder = order(4);
+        closedOrder.setStatus(Order.Status.CLOSED);
+
+        Set<Order> allOrders = new HashSet<Order>(Arrays.asList(openOrder, submittedOrder, shippedOrder, closedOrder));
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        when(services.loadCustomerHistory()).thenReturn(allOrders);
+        header("If-Modified-Since", null);
+
+        Response responseUpper = resource.getOrderHistory("OPEN", null, null, headers);
+        assertEquals(200, responseUpper.getStatus());
+        Set<?> resultUpper = (Set<?>) responseUpper.getEntity();
+        assertEquals(1, resultUpper.size());
+        assertTrue(resultUpper.contains(openOrder));
+
+        Response responseLower = resource.getOrderHistory("submitted", null, null, headers);
+        assertEquals(200, responseLower.getStatus());
+        Set<?> resultLower = (Set<?>) responseLower.getEntity();
+        assertEquals(1, resultLower.size());
+        assertTrue(resultLower.contains(submittedOrder));
+
+        Response responseMixed = resource.getOrderHistory("Shipped", null, null, headers);
+        assertEquals(200, responseMixed.getStatus());
+        Set<?> resultMixed = (Set<?>) responseMixed.getEntity();
+        assertEquals(1, resultMixed.size());
+        assertTrue(resultMixed.contains(shippedOrder));
+
+        Response responseClosed = resource.getOrderHistory("CLOSED", null, null, headers);
+        assertEquals(200, responseClosed.getStatus());
+        Set<?> resultClosed = (Set<?>) responseClosed.getEntity();
+        assertEquals(1, resultClosed.size());
+        assertTrue(resultClosed.contains(closedOrder));
+    }
+
+    @Test
+    public void getOrderHistoryWithInvalidStatusAnswers400() throws Exception {
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date());
+        header("If-Modified-Since", null);
+
+        for (String invalidStatus : new String[] {"INVALID", "PENDING", "", "CANCELLED", "123"}) {
+            try {
+                resource.getOrderHistory(invalidStatus, null, null, headers);
+                fail("expected 400 for status: " + invalidStatus);
+            } catch (WebApplicationException e) {
+                assertEquals(400, statusOf(e));
+            }
+        }
+    }
+
+    @Test
+    public void getOrderHistoryFiltersByMinTotal() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        Order order10 = order(1);
+        order10.setTotal(new BigDecimal("10.00"));
+        Order order25 = order(2);
+        order25.setTotal(new BigDecimal("25.50"));
+        Order order50 = order(3);
+        order50.setTotal(new BigDecimal("50.00"));
+        Order orderNoTotal = order(4);
+        orderNoTotal.setTotal(null);
+
+        Set<Order> allOrders = new HashSet<Order>(Arrays.asList(order10, order25, order50, orderNoTotal));
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        when(services.loadCustomerHistory()).thenReturn(allOrders);
+        header("If-Modified-Since", null);
+
+        Response response = resource.getOrderHistory(null, "25.50", null, headers);
+        assertEquals(200, response.getStatus());
+        Set<?> result = (Set<?>) response.getEntity();
+        assertEquals(2, result.size());
+        assertTrue(result.contains(order25));
+        assertTrue(result.contains(order50));
+
+        Response responseHigh = resource.getOrderHistory(null, "100.00", null, headers);
+        assertEquals(200, responseHigh.getStatus());
+        Set<?> resultHigh = (Set<?>) responseHigh.getEntity();
+        assertTrue(resultHigh.isEmpty());
+    }
+
+    @Test
+    public void getOrderHistoryWithInvalidMinTotalAnswers400() throws Exception {
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date());
+        header("If-Modified-Since", null);
+
+        for (String invalidTotal : new String[] {"abc", "12.34.56", "", "five"}) {
+            try {
+                resource.getOrderHistory(null, invalidTotal, null, headers);
+                fail("expected 400 for minTotal: " + invalidTotal);
+            } catch (WebApplicationException e) {
+                assertEquals(400, statusOf(e));
+            }
+        }
+    }
+
+    @Test
+    public void getOrderHistoryFiltersBySinceAndExcludesUnsubmittedOrders() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        Date time1 = new Date(1_700_000_100_000L);
+        Date time2 = new Date(1_700_000_200_000L);
+
+        Order orderEarly = order(1);
+        orderEarly.setSubmittedTime(time1);
+        Order orderLate = order(2);
+        orderLate.setSubmittedTime(time2);
+        Order orderUnsubmitted = order(3);
+        orderUnsubmitted.setSubmittedTime(null);
+
+        Set<Order> allOrders = new HashSet<Order>(Arrays.asList(orderEarly, orderLate, orderUnsubmitted));
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        when(services.loadCustomerHistory()).thenReturn(allOrders);
+        header("If-Modified-Since", null);
+
+        Response responseLate = resource.getOrderHistory(null, null, formatted(time2.getTime()), headers);
+        assertEquals(200, responseLate.getStatus());
+        Set<?> resultLate = (Set<?>) responseLate.getEntity();
+        assertEquals(1, resultLate.size());
+        assertTrue(resultLate.contains(orderLate));
+
+        Response responseAllSubmitted = resource.getOrderHistory(null, null, formatted(time1.getTime()), headers);
+        assertEquals(200, responseAllSubmitted.getStatus());
+        Set<?> resultAllSubmitted = (Set<?>) responseAllSubmitted.getEntity();
+        assertEquals(2, resultAllSubmitted.size());
+        assertTrue(resultAllSubmitted.contains(orderEarly));
+        assertTrue(resultAllSubmitted.contains(orderLate));
+    }
+
+    @Test
+    public void getOrderHistoryWithInvalidSinceAnswers400() throws Exception {
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(new Date());
+        header("If-Modified-Since", null);
+
+        for (String invalidSince : new String[] {"not a date", "2023-01-01", "2023-01-01 12:00:00.000extra", ""}) {
+            try {
+                resource.getOrderHistory(null, null, invalidSince, headers);
+                fail("expected 400 for since: " + invalidSince);
+            } catch (WebApplicationException e) {
+                assertEquals(400, statusOf(e));
+            }
+        }
+    }
+
+    @Test
+    public void getOrderHistoryRequiresAllFiltersToMatchWhenSeveralAreProvided() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        Date sinceTime = new Date(1_700_000_100_000L);
+
+        Order matching = order(1);
+        matching.setStatus(Order.Status.SHIPPED);
+        matching.setTotal(new BigDecimal("100.00"));
+        matching.setSubmittedTime(sinceTime);
+
+        Order wrongStatus = order(2);
+        wrongStatus.setStatus(Order.Status.OPEN);
+        wrongStatus.setTotal(new BigDecimal("100.00"));
+        wrongStatus.setSubmittedTime(sinceTime);
+
+        Order wrongTotal = order(3);
+        wrongTotal.setStatus(Order.Status.SHIPPED);
+        wrongTotal.setTotal(new BigDecimal("10.00"));
+        wrongTotal.setSubmittedTime(sinceTime);
+
+        Order wrongTime = order(4);
+        wrongTime.setStatus(Order.Status.SHIPPED);
+        wrongTime.setTotal(new BigDecimal("100.00"));
+        wrongTime.setSubmittedTime(new Date(sinceTime.getTime() - 5000));
+
+        Set<Order> allOrders = new HashSet<Order>(Arrays.asList(matching, wrongStatus, wrongTotal, wrongTime));
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        when(services.loadCustomerHistory()).thenReturn(allOrders);
+        header("If-Modified-Since", null);
+
+        Response response = resource.getOrderHistory("SHIPPED", "50.00", formatted(sinceTime.getTime()), headers);
+        assertEquals(200, response.getStatus());
+        Set<?> result = (Set<?>) response.getEntity();
+        assertEquals(1, result.size());
+        assertTrue(result.contains(matching));
+    }
+
+    @Test
+    public void getOrderHistoryReturns304BeforeFilteringWhenClientCopyIsCurrent() throws Exception {
+        Date last = new Date(1_700_000_000_000L);
+        when(services.getOrderHistoryLastUpdatedTime()).thenReturn(last);
+        header("If-Modified-Since", formatted(last.getTime()));
+
+        Response response = resource.getOrderHistory("INVALID_STATUS", "not-a-number", "bad-date", headers);
+        assertEquals(304, response.getStatus());
+        verify(services, never()).loadCustomerHistory();
     }
 
     // ----------------------------------------------------------------------------- getCustomerFormMeta
