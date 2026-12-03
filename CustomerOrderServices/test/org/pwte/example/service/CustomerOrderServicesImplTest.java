@@ -391,6 +391,111 @@ public class CustomerOrderServicesImplTest {
         assertNull(customer.getOpenOrder());
     }
 
+    // ------------------------------------------------------------------------------- submit discounts
+
+    private Order submittedOrderOf(AbstractCustomer buyer, String total) throws Exception {
+        when(query.getSingleResult()).thenReturn(buyer);
+        Order order = new Order();
+        order.setOrderId(7);
+        order.setStatus(Order.Status.OPEN);
+        order.setTotal(new BigDecimal(total));
+        order.setVersion(3);
+        order.setCustomer(buyer);
+        buyer.setOpenOrder(order);
+        lineItemIn(order, 1, 1, total);
+        service.submit(3);
+        return order;
+    }
+
+    private BusinessCustomer business(String volumeDiscount) {
+        BusinessCustomer business = new BusinessCustomer();
+        business.setUser("bob");
+        business.setVolumeDiscount(volumeDiscount);
+        return business;
+    }
+
+    private ResidentialCustomer residential(String frequent) {
+        ResidentialCustomer residential = new ResidentialCustomer();
+        residential.setUser("bob");
+        residential.setFrequentCustomer(frequent);
+        return residential;
+    }
+
+    @Test
+    public void submitGivesAVolumeDiscountCustomerTenPercentOffFrom100() throws Exception {
+        Order order = submittedOrderOf(business("Y"), "100.00");
+        assertEquals(new BigDecimal("90.00"), order.getTotal());
+        assertEquals(Order.Status.SUBMITTED, order.getStatus());
+    }
+
+    @Test
+    public void submitGivesNoVolumeDiscountBelow100() throws Exception {
+        Order order = submittedOrderOf(business("Y"), "99.99");
+        assertEquals(new BigDecimal("99.99"), order.getTotal());
+    }
+
+    @Test
+    public void submitGivesNoVolumeDiscountToABusinessCustomerWithoutTheFlag() throws Exception {
+        Order order = submittedOrderOf(business("N"), "500.00");
+        assertEquals(new BigDecimal("500.00"), order.getTotal());
+    }
+
+    @Test
+    public void submitGivesAFrequentResidentialCustomerFivePercentOffFrom50() throws Exception {
+        Order order = submittedOrderOf(residential("Y"), "50.00");
+        assertEquals(new BigDecimal("47.50"), order.getTotal());
+    }
+
+    @Test
+    public void submitGivesNoFrequentCustomerDiscountBelow50() throws Exception {
+        Order order = submittedOrderOf(residential("Y"), "49.99");
+        assertEquals(new BigDecimal("49.99"), order.getTotal());
+    }
+
+    @Test
+    public void submitGivesNoDiscountToAResidentialCustomerThatIsNotFrequent() throws Exception {
+        Order order = submittedOrderOf(residential("N"), "500.00");
+        assertEquals(new BigDecimal("500.00"), order.getTotal());
+    }
+
+    @Test
+    public void submitDoesNotApplyTheBusinessThresholdToAFrequentResidentialCustomer() throws Exception {
+        Order order = submittedOrderOf(residential("Y"), "200.00");
+        assertEquals(new BigDecimal("190.00"), order.getTotal());
+    }
+
+    @Test
+    public void submitRoundsTheDiscountedTotalHalfUpToTwoDecimals() throws Exception {
+        // 50.10 * 0.95 = 47.595 -> 47.60 ; 100.05 * 0.90 = 90.045 -> 90.05
+        assertEquals(new BigDecimal("47.60"), submittedOrderOf(residential("Y"), "50.10").getTotal());
+        assertEquals(new BigDecimal("90.05"), submittedOrderOf(business("Y"), "100.05").getTotal());
+    }
+
+    @Test
+    public void submitDoesNotDiscountWhenTheSubmitFails() throws Exception {
+        ResidentialCustomer frequent = residential("Y");
+        when(query.getSingleResult()).thenReturn(frequent);
+        Order order = new Order();
+        order.setStatus(Order.Status.OPEN);
+        order.setTotal(new BigDecimal("80.00"));
+        order.setVersion(3);
+        frequent.setOpenOrder(order);
+        lineItemIn(order, 1, 1, "80.00");
+        try {
+            service.submit(2);
+            fail();
+        } catch (OrderModifiedException expected) {
+            assertEquals(new BigDecimal("80.00"), order.getTotal());
+        }
+        order.setLineitems(null);
+        try {
+            service.submit(3);
+            fail();
+        } catch (NoLineItemsException expected) {
+            assertEquals(new BigDecimal("80.00"), order.getTotal());
+        }
+    }
+
     // ------------------------------------------------------------------------------- removeLineItem
 
     @Test(expected = ProductDoesNotExistException.class)

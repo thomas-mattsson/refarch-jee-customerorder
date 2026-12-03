@@ -1,6 +1,7 @@
 package org.pwte.example.service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -41,6 +42,10 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	
 	static final long MAX_QUANTITY_PER_LINE_ITEM = 100;
 	static final long MAX_QUANTITY_PER_ORDER = 500;
+	static final BigDecimal VOLUME_DISCOUNT_THRESHOLD = new BigDecimal("100.00");
+	static final BigDecimal VOLUME_DISCOUNT_RATE = new BigDecimal("0.10");
+	static final BigDecimal FREQUENT_CUSTOMER_THRESHOLD = new BigDecimal("50.00");
+	static final BigDecimal FREQUENT_CUSTOMER_RATE = new BigDecimal("0.05");
 	
 	public Order addLineItem(LineItem newLineItem)
 			throws CustomerDoesNotExistException, OrderNotOpenException,
@@ -157,6 +162,27 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		existingOpenOrder.setStatus(Order.Status.SUBMITTED);
 		existingOpenOrder.setSubmittedTime(new Date());
 		customer.setOpenOrder(null);
+		applyDiscount(customer, existingOpenOrder);
+	}
+
+	private void applyDiscount(AbstractCustomer customer, Order order)
+	{
+		BigDecimal total = order.getTotal();
+		BigDecimal rate = null;
+		if(customer instanceof BusinessCustomer && ((BusinessCustomer)customer).isVolumeDiscount()
+				&& total.compareTo(VOLUME_DISCOUNT_THRESHOLD) >= 0)
+		{
+			rate = VOLUME_DISCOUNT_RATE;
+		}
+		else if(customer instanceof ResidentialCustomer && ((ResidentialCustomer)customer).isFrequentCustomer()
+				&& total.compareTo(FREQUENT_CUSTOMER_THRESHOLD) >= 0)
+		{
+			rate = FREQUENT_CUSTOMER_RATE;
+		}
+		if(rate != null)
+		{
+			order.setTotal(total.subtract(total.multiply(rate)).setScale(2, RoundingMode.HALF_UP));
+		}
 	}
 
 	
