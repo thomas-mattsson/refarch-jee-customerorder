@@ -538,7 +538,8 @@ public class CustomerOrderResourceTest {
         assertEquals(200, response.getStatus());
         assertEquals("business", data.get("type"));
         assertEquals("Business Customer", data.get("label"));
-        assertEquals(Arrays.asList("name", "description", "businessPartner", "volumeDiscount"), fieldNames(data));
+        assertEquals(Arrays.asList("name", "description", "businessPartner", "volumeDiscount", "addressLine1",
+                "addressLine2", "city", "state", "country", "zip"), fieldNames(data));
         JSONObject name = (JSONObject) ((JSONArray) data.get("formData")).get(0);
         assertEquals("true", name.get("readonly"));
         JSONObject description = (JSONObject) ((JSONArray) data.get("formData")).get(1);
@@ -553,11 +554,39 @@ public class CustomerOrderResourceTest {
 
         assertEquals("residential", data.get("type"));
         assertEquals("Residential Customer", data.get("label"));
-        assertEquals(Arrays.asList("name", "frequentCustomer", "householdSize"), fieldNames(data));
+        assertEquals(Arrays.asList("name", "frequentCustomer", "householdSize", "addressLine1", "addressLine2",
+                "city", "state", "country", "zip"), fieldNames(data));
         JSONObject size = (JSONObject) ((JSONArray) data.get("formData")).get(2);
         assertEquals("number", size.get("type"));
         assertEquals("true", size.get("required"));
         assertEquals("{min:1,max:10,places:0}", size.get("constraints"));
+    }
+
+    private void assertAddressFields(JSONObject data) {
+        JSONArray groups = (JSONArray) data.get("formData");
+        String[] names = {"addressLine1", "addressLine2", "city", "state", "country", "zip"};
+        String[] labels = {"Address Line 1", "Address Line 2", "City", "State", "Country", "Zip"};
+        boolean[] required = {true, false, true, false, true, true};
+        int first = groups.size() - 6;
+        for (int i = 0; i < 6; i++) {
+            JSONObject f = (JSONObject) groups.get(first + i);
+            assertEquals(names[i], f.get("name"));
+            assertEquals(labels[i], f.get("label"));
+            assertEquals("text", f.get("type"));
+            assertEquals(required[i] ? "true" : null, f.get("required"));
+        }
+    }
+
+    @Test
+    public void getCustomerFormMetaEndsWithTheAddressFieldsForBothTypes() throws Exception {
+        when(services.loadCustomer()).thenReturn(new BusinessCustomer());
+        JSONObject business = (JSONObject) resource.getCustomerFormMeta().getEntity();
+        assertEquals(10, ((JSONArray) business.get("formData")).size());
+        assertAddressFields(business);
+        when(services.loadCustomer()).thenReturn(new ResidentialCustomer());
+        JSONObject residential = (JSONObject) resource.getCustomerFormMeta().getEntity();
+        assertEquals(9, ((JSONArray) residential.get("formData")).size());
+        assertAddressFields(residential);
     }
 
     @Test
@@ -575,6 +604,26 @@ public class CustomerOrderResourceTest {
             fail();
         } catch (WebApplicationException e) {
             assertEquals(500, statusOf(e));
+        }
+    }
+
+    @Test
+    public void invalidAddressAndInfoAreMappedToBadRequest() throws Exception {
+        Address address = new Address();
+        doThrow(new IllegalArgumentException("city is required")).when(services).updateAddress(address);
+        try {
+            resource.updateAddress(address);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+        HashMap<String, Object> info = new HashMap<String, Object>();
+        doThrow(new IllegalArgumentException("bad type")).when(services).updateInfo(info);
+        try {
+            resource.updateInfo(info);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
         }
     }
 

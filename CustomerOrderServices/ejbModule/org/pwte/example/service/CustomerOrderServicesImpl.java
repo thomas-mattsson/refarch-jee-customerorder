@@ -253,22 +253,60 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 
 	public void updateAddress(Address address)
 			throws CustomerDoesNotExistException, GeneralPersistenceException {
+		validateAddress(address);
 		AbstractCustomer customer = loadCustomer();
 		customer.setAddress(address);
+	}
+
+	private void validateAddress(Address address) {
+		if(address == null) throw new IllegalArgumentException("address is required");
+		requireText("addressLine1", address.getAddressLine1());
+		requireText("city", address.getCity());
+		requireText("country", address.getCountry());
+		requireText("zip", address.getZip());
+	}
+
+	private void requireText(String field, String value) {
+		if(value == null || value.trim().length() == 0)
+			throw new IllegalArgumentException(field + " is required");
 	}
 	
 	
 	public void updateInfo(HashMap<String, Object> info)throws GeneralPersistenceException, CustomerDoesNotExistException
 	{
 		AbstractCustomer customer = loadCustomer();
+		validateInfo(info, customer);
 		if(info.get("type").equals("BUSINESS"))
 		{
 			((BusinessCustomer)customer).setDescription((String)info.get("description"));
 		}
 		else
 		{
-			((ResidentialCustomer)customer).setHouseholdSize(((Integer)info.get("householdSize")).shortValue());
+			((ResidentialCustomer)customer).setHouseholdSize(((Number)info.get("householdSize")).shortValue());
 		}
+	}
+
+	private void validateInfo(HashMap<String, Object> info, AbstractCustomer customer) {
+		Object type = info == null ? null : info.get("type");
+		if("BUSINESS".equals(type)) validateBusinessInfo(info, customer);
+		else if("RESIDENTIAL".equals(type)) validateResidentialInfo(info, customer);
+		else throw new IllegalArgumentException("type must be BUSINESS or RESIDENTIAL");
+	}
+
+	private void validateBusinessInfo(HashMap<String, Object> info, AbstractCustomer customer) {
+		if(!(customer instanceof BusinessCustomer))
+			throw new IllegalArgumentException("type BUSINESS does not match the logged-in customer");
+		Object description = info.get("description");
+		if(!(description instanceof String) || ((String)description).length() > 200)
+			throw new IllegalArgumentException("description is required and must have at most 200 characters");
+	}
+
+	private void validateResidentialInfo(HashMap<String, Object> info, AbstractCustomer customer) {
+		if(!(customer instanceof ResidentialCustomer))
+			throw new IllegalArgumentException("type RESIDENTIAL does not match the logged-in customer");
+		Object size = info.get("householdSize");
+		if(!(size instanceof Number) || ((Number)size).intValue() < 1 || ((Number)size).intValue() > 10)
+			throw new IllegalArgumentException("householdSize is required and must be between 1 and 10");
 	}
 
 }
