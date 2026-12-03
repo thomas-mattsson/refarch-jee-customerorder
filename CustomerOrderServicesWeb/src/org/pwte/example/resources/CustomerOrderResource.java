@@ -90,6 +90,8 @@ public class CustomerOrderResource {
 		try {
 			customerOrderServices.updateAddress(address);
 			return Response.noContent().build();
+		} catch (IllegalArgumentException e) {
+			throw new WebApplicationException(Status.BAD_REQUEST);
 		} catch (CustomerDoesNotExistException e) {
 			throw new WebApplicationException(Status.NOT_FOUND);
 		} catch (Exception e) {
@@ -344,6 +346,23 @@ public class CustomerOrderResource {
 				groups.add(hs);
 				
 			}
+			
+			String[][] addressFields = {
+					{"addressLine1", "Address Line 1", "true"},
+					{"addressLine2", "Address Line 2", null},
+					{"city", "City", "true"},
+					{"state", "State", null},
+					{"country", "Country", "true"},
+					{"zip", "Zip", "true"}};
+			for(String[] addressField : addressFields)
+			{
+				JSONObject field = new JSONObject();
+				field.put("name", addressField[0]);
+				field.put("label", addressField[1]);
+				field.put("type", "text");
+				if(addressField[2] != null) field.put("required", addressField[2]);
+				groups.add(field);
+			}
 			data.put("formData",groups);
 			return Response.ok(data).build();
 		}
@@ -363,6 +382,8 @@ public class CustomerOrderResource {
 		try {
 			customerOrderServices.updateInfo(info);
 			return Response.noContent().build();
+		} catch (IllegalArgumentException e) {
+			throw new WebApplicationException(Status.BAD_REQUEST);
 		} catch (CustomerDoesNotExistException e) {
 			throw new WebApplicationException(Status.NOT_FOUND);
 		} catch (Exception e) {
