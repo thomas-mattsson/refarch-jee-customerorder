@@ -46,6 +46,9 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	static final BigDecimal VOLUME_DISCOUNT_RATE = new BigDecimal("0.10");
 	static final BigDecimal FREQUENT_CUSTOMER_THRESHOLD = new BigDecimal("50.00");
 	static final BigDecimal FREQUENT_CUSTOMER_RATE = new BigDecimal("0.05");
+	static final int MAX_DESCRIPTION_LENGTH = 200;
+	static final int MIN_HOUSEHOLD_SIZE = 1;
+	static final int MAX_HOUSEHOLD_SIZE = 10;
 	
 	public Order addLineItem(LineItem newLineItem)
 			throws CustomerDoesNotExistException, OrderNotOpenException,
@@ -268,21 +271,53 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 
 	public void updateAddress(Address address)
 			throws CustomerDoesNotExistException, GeneralPersistenceException {
+		if(address == null) throw new IllegalArgumentException("address is missing");
+		requireText("addressLine1", address.getAddressLine1());
+		requireText("city", address.getCity());
+		requireText("country", address.getCountry());
+		requireText("zip", address.getZip());
 		AbstractCustomer customer = loadCustomer();
 		customer.setAddress(address);
+	}
+	
+	private static void requireText(String field, String value)
+	{
+		if(value == null || value.trim().isEmpty())
+			throw new IllegalArgumentException(field + " is missing or blank");
 	}
 	
 	
 	public void updateInfo(HashMap<String, Object> info)throws GeneralPersistenceException, CustomerDoesNotExistException
 	{
+		if(info == null) throw new IllegalArgumentException("info is missing");
+		Object type = info.get("type");
+		boolean business = "BUSINESS".equals(type);
+		if(!business && !"RESIDENTIAL".equals(type))
+			throw new IllegalArgumentException("type must be BUSINESS or RESIDENTIAL but was " + type);
+		
 		AbstractCustomer customer = loadCustomer();
-		if(info.get("type").equals("BUSINESS"))
+		if(business != (customer instanceof BusinessCustomer) || !business && !(customer instanceof ResidentialCustomer))
+			throw new IllegalArgumentException("type " + type + " does not match the type of the customer");
+		
+		if(business)
 		{
-			((BusinessCustomer)customer).setDescription((String)info.get("description"));
+			Object description = info.get("description");
+			if(!(description instanceof String) || ((String)description).trim().isEmpty())
+				throw new IllegalArgumentException("description is missing");
+			if(((String)description).length() > MAX_DESCRIPTION_LENGTH)
+				throw new IllegalArgumentException("description is longer than " + MAX_DESCRIPTION_LENGTH + " characters");
+			((BusinessCustomer)customer).setDescription((String)description);
 		}
 		else
 		{
-			((ResidentialCustomer)customer).setHouseholdSize(((Integer)info.get("householdSize")).shortValue());
+			Object size = info.get("householdSize");
+			if(!(size instanceof Number))
+				throw new IllegalArgumentException("householdSize is missing");
+			double value = ((Number)size).doubleValue();
+			if(value < MIN_HOUSEHOLD_SIZE || value > MAX_HOUSEHOLD_SIZE || value != Math.floor(value))
+				throw new IllegalArgumentException("householdSize must be a whole number between "
+						+ MIN_HOUSEHOLD_SIZE + " and " + MAX_HOUSEHOLD_SIZE);
+			((ResidentialCustomer)customer).setHouseholdSize(((Number)size).shortValue());
 		}
 	}
 

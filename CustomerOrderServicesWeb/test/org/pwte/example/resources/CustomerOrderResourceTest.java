@@ -30,6 +30,7 @@ import javax.ws.rs.core.Response;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.pwte.example.domain.AbstractCustomer;
 import org.pwte.example.domain.Address;
 import org.pwte.example.domain.BusinessCustomer;
 import org.pwte.example.domain.LineItem;
@@ -138,6 +139,18 @@ public class CustomerOrderResourceTest {
         Address address = new Address();
         assertEquals(204, resource.updateAddress(address).getStatus());
         verify(services).updateAddress(address);
+    }
+
+    @Test
+    public void updateAddressMapsInvalidInputToBadRequest() throws Exception {
+        Address address = new Address();
+        doThrow(new IllegalArgumentException("city is missing or blank")).when(services).updateAddress(address);
+        try {
+            resource.updateAddress(address);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
     }
 
     @Test
@@ -584,7 +597,8 @@ public class CustomerOrderResourceTest {
         assertEquals(200, response.getStatus());
         assertEquals("business", data.get("type"));
         assertEquals("Business Customer", data.get("label"));
-        assertEquals(Arrays.asList("name", "description", "businessPartner", "volumeDiscount"), fieldNames(data));
+        assertEquals(Arrays.asList("name", "description", "businessPartner", "volumeDiscount", "addressLine1",
+                "addressLine2", "city", "state", "country", "zip"), fieldNames(data));
         JSONObject name = (JSONObject) ((JSONArray) data.get("formData")).get(0);
         assertEquals("true", name.get("readonly"));
         JSONObject description = (JSONObject) ((JSONArray) data.get("formData")).get(1);
@@ -599,11 +613,31 @@ public class CustomerOrderResourceTest {
 
         assertEquals("residential", data.get("type"));
         assertEquals("Residential Customer", data.get("label"));
-        assertEquals(Arrays.asList("name", "frequentCustomer", "householdSize"), fieldNames(data));
+        assertEquals(Arrays.asList("name", "frequentCustomer", "householdSize", "addressLine1", "addressLine2",
+                "city", "state", "country", "zip"), fieldNames(data));
         JSONObject size = (JSONObject) ((JSONArray) data.get("formData")).get(2);
         assertEquals("number", size.get("type"));
         assertEquals("true", size.get("required"));
         assertEquals("{min:1,max:10,places:0}", size.get("constraints"));
+    }
+
+    @Test
+    public void getCustomerFormMetaListsTheAddressFieldsForBothCustomerTypes() throws Exception {
+        String[] names = {"addressLine1", "addressLine2", "city", "state", "country", "zip"};
+        String[] labels = {"Address Line 1", "Address Line 2", "City", "State", "Country", "Zip"};
+        boolean[] required = {true, false, true, false, true, true};
+        for (AbstractCustomer customer : new AbstractCustomer[] {new BusinessCustomer(), new ResidentialCustomer()}) {
+            when(services.loadCustomer()).thenReturn(customer);
+            JSONArray groups = (JSONArray) ((JSONObject) resource.getCustomerFormMeta().getEntity()).get("formData");
+            int first = groups.size() - 6;
+            for (int i = 0; i < 6; i++) {
+                JSONObject field = (JSONObject) groups.get(first + i);
+                assertEquals(names[i], field.get("name"));
+                assertEquals(labels[i], field.get("label"));
+                assertEquals("text", field.get("type"));
+                assertEquals(required[i] ? "true" : null, field.get("required"));
+            }
+        }
     }
 
     @Test
@@ -650,6 +684,18 @@ public class CustomerOrderResourceTest {
             fail();
         } catch (WebApplicationException e) {
             assertEquals(500, statusOf(e));
+        }
+    }
+
+    @Test
+    public void updateInfoMapsInvalidInputToBadRequest() throws Exception {
+        HashMap<String, Object> info = new HashMap<String, Object>();
+        doThrow(new IllegalArgumentException("bad")).when(services).updateInfo(info);
+        try {
+            resource.updateInfo(info);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
         }
     }
 }

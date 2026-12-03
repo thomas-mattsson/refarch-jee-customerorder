@@ -92,6 +92,8 @@ public class CustomerOrderResource {
 			return Response.noContent().build();
 		} catch (CustomerDoesNotExistException e) {
 			throw new WebApplicationException(Status.NOT_FOUND);
+		} catch (IllegalArgumentException e) {
+			throw new WebApplicationException(e, Status.BAD_REQUEST);
 		} catch (Exception e) {
 			throw new WebApplicationException();
 		}
@@ -340,6 +342,12 @@ public class CustomerOrderResource {
 				groups.add(hs);
 				
 			}
+			addAddressField(groups, "addressLine1", "Address Line 1", true);
+			addAddressField(groups, "addressLine2", "Address Line 2", false);
+			addAddressField(groups, "city", "City", true);
+			addAddressField(groups, "state", "State", false);
+			addAddressField(groups, "country", "Country", true);
+			addAddressField(groups, "zip", "Zip", true);
 			data.put("formData",groups);
 			return Response.ok(data).build();
 		}
@@ -349,6 +357,16 @@ public class CustomerOrderResource {
 		catch (GeneralPersistenceException e) {
 			throw new WebApplicationException(e);
 		}
+	}
+	
+	private void addAddressField(JSONArray groups, String name, String label, boolean required)
+	{
+		JSONObject field = new JSONObject();
+		field.put("name", name);
+		field.put("label", label);
+		field.put("type", "text");
+		if(required) field.put("required", "true");
+		groups.add(field);
 	}
 	
 	@POST
@@ -361,6 +379,8 @@ public class CustomerOrderResource {
 			return Response.noContent().build();
 		} catch (CustomerDoesNotExistException e) {
 			throw new WebApplicationException(Status.NOT_FOUND);
+		} catch (IllegalArgumentException e) {
+			throw new WebApplicationException(e, Status.BAD_REQUEST);
 		} catch (Exception e) {
 			throw new WebApplicationException();
 		}
