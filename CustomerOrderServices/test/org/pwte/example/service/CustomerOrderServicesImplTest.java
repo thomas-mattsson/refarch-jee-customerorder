@@ -635,11 +635,64 @@ public class CustomerOrderServicesImplTest {
         verify(query).setParameter("user", "bob");
     }
 
+    private Address validAddress() {
+        Address address = new Address();
+        address.setAddressLine1("1 Main St");
+        address.setCity("Springfield");
+        address.setCountry("US");
+        address.setZip("12345");
+        return address;
+    }
+
     @Test
     public void updateAddressReplacesTheAddressOfTheCustomer() throws Exception {
-        Address address = new Address();
+        Address address = validAddress();
         service.updateAddress(address);
         assertSame(address, customer.getAddress());
+    }
+
+    @Test
+    public void updateAddressRejectsAMissingOrBlankRequiredFieldAndKeepsTheOldAddress() throws Exception {
+        Address old = validAddress();
+        customer.setAddress(old);
+        String[] fields = {"addressLine1", "city", "country", "zip"};
+        for (String field : fields) {
+            for (String bad : new String[] {null, "", "   "}) {
+                Address address = validAddress();
+                switch (field) {
+                    case "addressLine1": address.setAddressLine1(bad); break;
+                    case "city": address.setCity(bad); break;
+                    case "country": address.setCountry(bad); break;
+                    default: address.setZip(bad); break;
+                }
+                try {
+                    service.updateAddress(address);
+                    fail(field + " = '" + bad + "' must be rejected");
+                } catch (IllegalArgumentException expected) {
+                    assertTrue(expected.getMessage(), expected.getMessage().contains(field));
+                }
+                assertSame(old, customer.getAddress());
+            }
+        }
+    }
+
+    @Test
+    public void updateAddressAcceptsMissingOptionalFields() throws Exception {
+        Address address = validAddress();
+        address.setAddressLine2(null);
+        address.setState(null);
+        service.updateAddress(address);
+        assertSame(address, customer.getAddress());
+    }
+
+    @Test
+    public void updateAddressRejectsNull() throws Exception {
+        try {
+            service.updateAddress(null);
+            fail();
+        } catch (IllegalArgumentException expected) {
+            // expected
+        }
     }
 
     @Test
@@ -660,5 +713,89 @@ public class CustomerOrderServicesImplTest {
         info.put("householdSize", Integer.valueOf(4));
         service.updateInfo(info);
         assertEquals(4, customer.getHouseholdSize());
+    }
+
+    private HashMap<String, Object> info(String type, String key, Object value) {
+        HashMap<String, Object> info = new HashMap<String, Object>();
+        if (type != null) {
+            info.put("type", type);
+        }
+        if (key != null) {
+            info.put(key, value);
+        }
+        return info;
+    }
+
+    private void assertInfoRejected(HashMap<String, Object> info, String messagePart) throws Exception {
+        try {
+            service.updateInfo(info);
+            fail("expected rejection of " + info);
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains(messagePart));
+        }
+    }
+
+    @Test
+    public void updateInfoRejectsAnUnknownOrMissingTypeAndChangesNothing() throws Exception {
+        customer.setHouseholdSize((short) 3);
+        assertInfoRejected(info("OTHER", "householdSize", 4), "type");
+        assertInfoRejected(info("business", "householdSize", 4), "type");
+        assertInfoRejected(info(null, "householdSize", 4), "type");
+        assertInfoRejected(info("", "householdSize", 4), "type");
+        assertEquals(3, customer.getHouseholdSize());
+    }
+
+    @Test
+    public void updateInfoRejectsATypeThatDoesNotMatchTheCustomer() throws Exception {
+        customer.setHouseholdSize((short) 3);
+        assertInfoRejected(info("BUSINESS", "description", "wholesale"), "match");
+        assertEquals(3, customer.getHouseholdSize());
+
+        BusinessCustomer business = new BusinessCustomer();
+        business.setDescription("old");
+        when(query.getSingleResult()).thenReturn(business);
+        assertInfoRejected(info("RESIDENTIAL", "householdSize", 4), "match");
+        assertEquals("old", business.getDescription());
+    }
+
+    @Test
+    public void updateInfoOfABusinessCustomerRejectsAMissingOrTooLongDescription() throws Exception {
+        BusinessCustomer business = new BusinessCustomer();
+        business.setDescription("old");
+        when(query.getSingleResult()).thenReturn(business);
+        assertInfoRejected(info("BUSINESS", null, null), "description");
+        assertInfoRejected(info("BUSINESS", "description", null), "description");
+        assertInfoRejected(info("BUSINESS", "description", new String(new char[201]).replace('\0', 'x')), "description");
+        assertEquals("old", business.getDescription());
+    }
+
+    @Test
+    public void updateInfoOfABusinessCustomerAcceptsADescriptionOf200Characters() throws Exception {
+        BusinessCustomer business = new BusinessCustomer();
+        when(query.getSingleResult()).thenReturn(business);
+        String description = new String(new char[200]).replace('\0', 'x');
+        service.updateInfo(info("BUSINESS", "description", description));
+        assertEquals(description, business.getDescription());
+    }
+
+    @Test
+    public void updateInfoOfAResidentialCustomerRejectsAMissingOrOutOfRangeHouseholdSize() throws Exception {
+        customer.setHouseholdSize((short) 3);
+        assertInfoRejected(info("RESIDENTIAL", null, null), "householdSize");
+        assertInfoRejected(info("RESIDENTIAL", "householdSize", null), "householdSize");
+        assertInfoRejected(info("RESIDENTIAL", "householdSize", 0), "householdSize");
+        assertInfoRejected(info("RESIDENTIAL", "householdSize", 11), "householdSize");
+        assertInfoRejected(info("RESIDENTIAL", "householdSize", -1), "householdSize");
+        assertInfoRejected(info("RESIDENTIAL", "householdSize", 65536 + 4), "householdSize");
+        assertInfoRejected(info("RESIDENTIAL", "householdSize", "4"), "householdSize");
+        assertEquals(3, customer.getHouseholdSize());
+    }
+
+    @Test
+    public void updateInfoOfAResidentialCustomerAcceptsTheBoundaryHouseholdSizes() throws Exception {
+        service.updateInfo(info("RESIDENTIAL", "householdSize", 1));
+        assertEquals(1, customer.getHouseholdSize());
+        service.updateInfo(info("RESIDENTIAL", "householdSize", 10));
+        assertEquals(10, customer.getHouseholdSize());
     }
 }

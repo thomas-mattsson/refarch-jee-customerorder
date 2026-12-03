@@ -148,6 +148,18 @@ public class CustomerOrderResourceTest {
         }
     }
 
+    @Test
+    public void updateAddressMapsAnInvalidAddressToBadRequest() throws Exception {
+        Address address = new Address();
+        doThrow(new IllegalArgumentException("city is required")).when(services).updateAddress(address);
+        try {
+            resource.updateAddress(address);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
+        }
+    }
+
     // ----------------------------------------------------------------------------------- addLineItem
 
     @Test
@@ -511,7 +523,8 @@ public class CustomerOrderResourceTest {
         assertEquals(200, response.getStatus());
         assertEquals("business", data.get("type"));
         assertEquals("Business Customer", data.get("label"));
-        assertEquals(Arrays.asList("name", "description", "businessPartner", "volumeDiscount"), fieldNames(data));
+        assertEquals(Arrays.asList("name", "description", "businessPartner", "volumeDiscount",
+                "addressLine1", "addressLine2", "city", "state", "country", "zip"), fieldNames(data));
         JSONObject name = (JSONObject) ((JSONArray) data.get("formData")).get(0);
         assertEquals("true", name.get("readonly"));
         JSONObject description = (JSONObject) ((JSONArray) data.get("formData")).get(1);
@@ -526,11 +539,40 @@ public class CustomerOrderResourceTest {
 
         assertEquals("residential", data.get("type"));
         assertEquals("Residential Customer", data.get("label"));
-        assertEquals(Arrays.asList("name", "frequentCustomer", "householdSize"), fieldNames(data));
+        assertEquals(Arrays.asList("name", "frequentCustomer", "householdSize",
+                "addressLine1", "addressLine2", "city", "state", "country", "zip"), fieldNames(data));
         JSONObject size = (JSONObject) ((JSONArray) data.get("formData")).get(2);
         assertEquals("number", size.get("type"));
         assertEquals("true", size.get("required"));
         assertEquals("{min:1,max:10,places:0}", size.get("constraints"));
+    }
+
+    private void assertAddressFields(JSONObject data, int first) {
+        JSONArray groups = (JSONArray) data.get("formData");
+        String[][] expected = {
+            {"addressLine1", "Address Line 1", "true"},
+            {"addressLine2", "Address Line 2", null},
+            {"city", "City", "true"},
+            {"state", "State", null},
+            {"country", "Country", "true"},
+            {"zip", "Zip", "true"},
+        };
+        assertEquals(first + expected.length, groups.size());
+        for (int i = 0; i < expected.length; i++) {
+            JSONObject field = (JSONObject) groups.get(first + i);
+            assertEquals(expected[i][0], field.get("name"));
+            assertEquals(expected[i][1], field.get("label"));
+            assertEquals("text", field.get("type"));
+            assertEquals(expected[i][2], field.get("required"));
+        }
+    }
+
+    @Test
+    public void getCustomerFormMetaListsTheAddressFieldsAfterTheTypeFieldsForBothCustomerTypes() throws Exception {
+        when(services.loadCustomer()).thenReturn(new BusinessCustomer());
+        assertAddressFields((JSONObject) resource.getCustomerFormMeta().getEntity(), 4);
+        when(services.loadCustomer()).thenReturn(new ResidentialCustomer());
+        assertAddressFields((JSONObject) resource.getCustomerFormMeta().getEntity(), 3);
     }
 
     @Test
@@ -570,6 +612,13 @@ public class CustomerOrderResourceTest {
             fail();
         } catch (WebApplicationException e) {
             assertEquals(404, statusOf(e));
+        }
+        doThrow(new IllegalArgumentException("type must be BUSINESS or RESIDENTIAL")).when(services).updateInfo(info);
+        try {
+            resource.updateInfo(info);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(400, statusOf(e));
         }
         doThrow(new ClassCastException()).when(services).updateInfo(info);
         try {
