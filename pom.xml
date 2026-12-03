@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Added for the experiment: aggregator of the modules that have the unit test guard. `mvn -B test` in this folder
+     builds and tests CustomerOrderServices and CustomerOrderServicesWeb. The server tests in CustomerOrderServicesTest
+     (DBUnit, Liberty) are not part of it. Not a parent of the modules. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.pwte.example</groupId>
+  <artifactId>guard</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>guard</name>
+  <modules>
+    <module>CustomerOrderServices</module>
+    <module>CustomerOrderServicesWeb</module>
+  </modules>
+</project>
