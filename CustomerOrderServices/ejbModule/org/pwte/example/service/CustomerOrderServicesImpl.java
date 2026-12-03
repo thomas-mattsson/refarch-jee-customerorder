@@ -39,6 +39,9 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 	
 	@Resource SessionContext ctx;
 	
+	static final long MAX_QUANTITY_PER_LINE_ITEM = 100;
+	static final long MAX_QUANTITY_PER_ORDER = 500;
+	
 	public Order addLineItem(LineItem newLineItem)
 			throws CustomerDoesNotExistException, OrderNotOpenException,
 			ProductDoesNotExistException,GeneralPersistenceException, InvalidQuantityException, OrderModifiedException {
@@ -50,21 +53,35 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		if(product == null) throw new ProductDoesNotExistException();
 		AbstractCustomer customer = loadCustomer();
 		Order existingOpenOrder = customer.getOpenOrder();
-		if(existingOpenOrder == null)
-		{
-			existingOpenOrder = openOrder();
-		}
-		else
+		long heldForProduct = 0;
+		long heldInOrder = 0;
+		if(existingOpenOrder != null)
 		{
 			if(existingOpenOrder.getVersion() != newLineItem.getVersion())
 			{
 				System.out.println("Version not equal: " + existingOpenOrder.getVersion() + "---"+ newLineItem.getVersion());
 				throw new OrderModifiedException();
 			}
-			else
+			if(existingOpenOrder.getLineitems() != null)
 			{
-				existingOpenOrder.setVersion(newLineItem.getVersion());
+				for(LineItem held:existingOpenOrder.getLineitems())
+				{
+					heldInOrder += held.getQuantity();
+					if(held.getProductId() == productId) heldForProduct += held.getQuantity();
+				}
 			}
+		}
+		// written as subtractions so that a huge quantity cannot overflow
+		if(quantity > MAX_QUANTITY_PER_LINE_ITEM - heldForProduct) throw new InvalidQuantityException();
+		if(quantity > MAX_QUANTITY_PER_ORDER - heldInOrder) throw new InvalidQuantityException();
+		
+		if(existingOpenOrder == null)
+		{
+			existingOpenOrder = openOrder();
+		}
+		else
+		{
+			existingOpenOrder.setVersion(newLineItem.getVersion());
 		}
 		BigDecimal amount = product.getPrice().multiply(new BigDecimal(quantity));
 		Set<LineItem> lineItems = existingOpenOrder.getLineitems();

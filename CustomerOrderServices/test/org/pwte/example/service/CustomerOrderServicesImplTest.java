@@ -209,6 +209,148 @@ public class CustomerOrderServicesImplTest {
         verify(em, never()).persist(any());
     }
 
+    // ------------------------------------------------------------------------ maximum quantities
+
+    private void assertRejectedAndUnchanged(LineItem request, Order order, int lines, long... quantities)
+            throws Exception {
+        try {
+            service.addLineItem(request);
+            fail("must be rejected");
+        } catch (InvalidQuantityException expected) {
+            // expected
+        }
+        verify(em, never()).persist(any());
+        if (order != null) {
+            assertEquals(lines, order.getLineitems().size());
+            long sum = 0;
+            for (LineItem li : order.getLineitems()) {
+                sum += li.getQuantity();
+            }
+            long expectedSum = 0;
+            for (long q : quantities) {
+                expectedSum += q;
+            }
+            assertEquals(expectedSum, sum);
+        }
+    }
+
+    @Test
+    public void addLineItemAcceptsExactly100UnitsInANewOrder() throws Exception {
+        product(1, "1");
+        Order result = service.addLineItem(request(1, 100, 0));
+        assertEquals(100, result.getLineitems().iterator().next().getQuantity());
+    }
+
+    @Test
+    public void addLineItemRejects101UnitsAndOpensNoOrder() throws Exception {
+        product(1, "1");
+        try {
+            service.addLineItem(request(1, 101, 0));
+            fail();
+        } catch (InvalidQuantityException expected) {
+            // expected
+        }
+        assertNull(customer.getOpenOrder());
+        verify(em, never()).persist(any());
+    }
+
+    @Test
+    public void addLineItemAcceptsAQuantityThatBringsTheLineToExactly100() throws Exception {
+        product(1, "1");
+        Order order = openOrder(5);
+        LineItem existing = lineItemIn(order, 1, 60, "60");
+        service.addLineItem(request(1, 40, 5));
+        assertEquals(100, existing.getQuantity());
+    }
+
+    @Test
+    public void addLineItemRejectsAQuantityThatBringsTheLineAbove100() throws Exception {
+        product(1, "1");
+        Order order = openOrder(5);
+        LineItem existing = lineItemIn(order, 1, 60, "60");
+        assertRejectedAndUnchanged(request(1, 41, 5), order, 1, 60);
+        assertEquals(new BigDecimal("60"), existing.getAmount());
+    }
+
+    @Test
+    public void addLineItemRejectsALineAbove100EvenWhenTheOrderIsEmptyOtherwise() throws Exception {
+        product(1, "1");
+        Order order = openOrder(5);
+        lineItemIn(order, 1, 100, "100");
+        assertRejectedAndUnchanged(request(1, 1, 5), order, 1, 100);
+    }
+
+    @Test
+    public void addLineItemRejectsAHugeQuantityWithoutOverflow() throws Exception {
+        product(1, "1");
+        Order order = openOrder(5);
+        lineItemIn(order, 1, 1, "1");
+        assertRejectedAndUnchanged(request(1, Long.MAX_VALUE, 5), order, 1, 1);
+    }
+
+    @Test
+    public void addLineItemAcceptsAnOrderOfExactly500Units() throws Exception {
+        for (int id = 1; id <= 5; id++) {
+            product(id, "1");
+        }
+        Order order = openOrder(5);
+        for (int id = 1; id <= 4; id++) {
+            lineItemIn(order, id, 100, "100");
+        }
+        Order result = service.addLineItem(request(5, 100, 5));
+        assertEquals(5, result.getLineitems().size());
+    }
+
+    @Test
+    public void addLineItemRejectsARequestThatBringsTheOrderAbove500() throws Exception {
+        for (int id = 1; id <= 6; id++) {
+            product(id, "1");
+        }
+        Order order = openOrder(5);
+        for (int id = 1; id <= 5; id++) {
+            lineItemIn(order, id, 100, "100");
+        }
+        assertRejectedAndUnchanged(request(6, 1, 5), order, 5, 500);
+    }
+
+    @Test
+    public void addLineItemRejectsAnOrderAbove500WhenAddingToAnExistingLine() throws Exception {
+        for (int id = 1; id <= 6; id++) {
+            product(id, "1");
+        }
+        Order order = openOrder(5);
+        for (int id = 1; id <= 4; id++) {
+            lineItemIn(order, id, 100, "100");
+        }
+        lineItemIn(order, 5, 40, "40");
+        lineItemIn(order, 6, 40, "40");
+        // the line of product 5 would hold 61 (fine), but the order would hold 501
+        assertRejectedAndUnchanged(request(5, 21, 5), order, 6, 480);
+    }
+
+    @Test
+    public void addLineItemChecksTheVersionBeforeTheMaximumQuantities() throws Exception {
+        product(1, "1");
+        openOrder(5);
+        try {
+            service.addLineItem(request(1, 101, 4));
+            fail();
+        } catch (OrderModifiedException expected) {
+            // expected: the existing checks come first
+        }
+    }
+
+    @Test
+    public void addLineItemChecksTheProductBeforeTheMaximumQuantities() throws Exception {
+        when(em.find(Product.class, 99)).thenReturn(null);
+        try {
+            service.addLineItem(request(99, 101, 0));
+            fail();
+        } catch (ProductDoesNotExistException expected) {
+            // expected
+        }
+    }
+
     // -------------------------------------------------------------------------------------- openOrder
 
     @Test
