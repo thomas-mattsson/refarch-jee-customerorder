@@ -1,6 +1,7 @@
 package org.pwte.example.resources;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -650,6 +651,149 @@ public class CustomerOrderResourceTest {
         Response response = resource.getOrderHistory("INVALID_STATUS", "not-a-number", "bad-date", headers);
         assertEquals(304, response.getStatus());
         verify(services, never()).loadCustomerHistory();
+    }
+
+    // ---------------------------------------------------------------------------------- getOrderSummary
+
+    private LineItem summaryLine(Order order, int productId, String name, String price, long quantity, String amount) {
+        org.pwte.example.domain.Product product = new org.pwte.example.domain.Product();
+        product.setProductId(productId);
+        product.setName(name);
+        product.setPrice(new BigDecimal(price));
+        LineItem item = new LineItem();
+        item.setProductId(productId);
+        item.setProduct(product);
+        item.setQuantity(quantity);
+        item.setAmount(new BigDecimal(amount));
+        item.setOrder(order);
+        Set<LineItem> items = order.getLineitems() == null ? new HashSet<LineItem>() : order.getLineitems();
+        items.add(item);
+        order.setLineitems(items);
+        return item;
+    }
+
+    private Order summaryOrder(ResidentialCustomer customer, int orderId) {
+        Order order = new Order();
+        order.setOrderId(orderId);
+        order.setStatus(Order.Status.SUBMITTED);
+        order.setTotal(new BigDecimal("45.00"));
+        order.setCustomer(customer);
+        Set<Order> orders = customer.getOrders() == null ? new HashSet<Order>() : customer.getOrders();
+        orders.add(order);
+        customer.setOrders(orders);
+        return order;
+    }
+
+    @Test
+    public void getOrderSummaryReturnsTheOrderWithLinesOrderedByProduct() throws Exception {
+        ResidentialCustomer customer = new ResidentialCustomer();
+        customer.setName("Bob");
+        Address address = new Address();
+        address.setCity("Berlin");
+        address.setCountry("Germany");
+        customer.setAddress(address);
+        Order order = summaryOrder(customer, 5);
+        order.setSubmittedTime(new Date(1_700_000_000_123L));
+        summaryLine(order, 30, "Gamma", "5.00", 1, "5.00");
+        summaryLine(order, 10, "Alpha", "10.00", 3, "30.00");
+        summaryLine(order, 20, "Beta", "5.00", 2, "10.00");
+        summaryOrder(customer, 6);
+        when(services.loadCustomer()).thenReturn(customer);
+
+        Response response = resource.getOrderSummary(5);
+
+        assertEquals(200, response.getStatus());
+        JSONObject summary = (JSONObject) response.getEntity();
+        assertEquals(5, summary.get("orderId"));
+        assertEquals("SUBMITTED", summary.get("status"));
+        assertEquals(new BigDecimal("45.00"), summary.get("total"));
+        assertEquals(formatted(1_700_000_000_123L), summary.get("submittedTime"));
+        assertEquals(3, summary.get("lineCount"));
+        assertEquals(6L, summary.get("itemCount"));
+        JSONObject customerData = (JSONObject) summary.get("customer");
+        assertEquals("Bob", customerData.get("name"));
+        assertEquals("Berlin", customerData.get("city"));
+        assertEquals("Germany", customerData.get("country"));
+        JSONArray lines = (JSONArray) summary.get("lines");
+        assertEquals(3, lines.size());
+        int[] ids = {10, 20, 30};
+        String[] names = {"Alpha", "Beta", "Gamma"};
+        long[] quantities = {3, 2, 1};
+        String[] prices = {"10.00", "5.00", "5.00"};
+        String[] amounts = {"30.00", "10.00", "5.00"};
+        for (int i = 0; i < 3; i++) {
+            JSONObject line = (JSONObject) lines.get(i);
+            assertEquals(ids[i], line.get("productId"));
+            assertEquals(names[i], line.get("name"));
+            assertEquals(quantities[i], line.get("quantity"));
+            assertEquals(new BigDecimal(prices[i]), line.get("unitPrice"));
+            assertEquals(new BigDecimal(amounts[i]), line.get("amount"));
+        }
+    }
+
+    @Test
+    public void getOrderSummaryOfAnUnsubmittedOrderOfACustomerWithoutAddress() throws Exception {
+        ResidentialCustomer customer = new ResidentialCustomer();
+        customer.setName("Bob");
+        Order order = summaryOrder(customer, 5);
+        order.setStatus(Order.Status.OPEN);
+        when(services.loadCustomer()).thenReturn(customer);
+
+        JSONObject summary = (JSONObject) resource.getOrderSummary(5).getEntity();
+
+        assertEquals("OPEN", summary.get("status"));
+        assertNull(summary.get("submittedTime"));
+        assertTrue(summary.containsKey("submittedTime"));
+        assertEquals(0, summary.get("lineCount"));
+        assertEquals(0L, summary.get("itemCount"));
+        assertEquals(0, ((JSONArray) summary.get("lines")).size());
+        JSONObject customerData = (JSONObject) summary.get("customer");
+        assertEquals("Bob", customerData.get("name"));
+        assertFalse(customerData.containsKey("city"));
+        assertFalse(customerData.containsKey("country"));
+    }
+
+    @Test
+    public void getOrderSummaryOfAnUnknownOrderOrOfAnotherCustomerIsNotFound() throws Exception {
+        ResidentialCustomer customer = new ResidentialCustomer();
+        summaryOrder(customer, 5);
+        when(services.loadCustomer()).thenReturn(customer);
+        for (int orderId : new int[] {99, 8}) {
+            try {
+                resource.getOrderSummary(orderId);
+                fail();
+            } catch (WebApplicationException e) {
+                assertEquals(404, statusOf(e));
+            }
+        }
+        when(services.loadCustomer()).thenReturn(new ResidentialCustomer());
+        try {
+            resource.getOrderSummary(5);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(404, statusOf(e));
+        }
+    }
+
+    @Test
+    public void getOrderSummaryMapsErrorsToStatusCodesAndChangesNothing() throws Exception {
+        doThrow(new CustomerDoesNotExistException()).when(services).loadCustomer();
+        try {
+            resource.getOrderSummary(5);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(404, statusOf(e));
+        }
+        doThrow(new GeneralPersistenceException()).when(services).loadCustomer();
+        try {
+            resource.getOrderSummary(5);
+            fail();
+        } catch (WebApplicationException e) {
+            assertEquals(500, statusOf(e));
+        }
+        verify(services, never()).submit(anyLong());
+        verify(services, never()).updateAddress(any(Address.class));
+        verify(services, never()).updateInfo(any());
     }
 
     // ----------------------------------------------------------------------------- getCustomerFormMeta

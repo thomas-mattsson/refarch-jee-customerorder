@@ -4,6 +4,9 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -302,6 +305,75 @@ public class CustomerOrderResource {
 	public Response getOrderHistory(HttpHeaders headers)
 	{
 		return getOrderHistory(null, null, null, headers);
+	}
+
+	@GET
+	@Path("/Orders/{orderId}/Summary")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getOrderSummary(@PathParam("orderId") int orderId)
+	{
+		try {
+			AbstractCustomer customer = customerOrderServices.loadCustomer();
+			Order order = null;
+			if (customer.getOrders() != null) {
+				for (Order candidate : customer.getOrders()) {
+					if (candidate.getOrderId() == orderId) {
+						order = candidate;
+						break;
+					}
+				}
+			}
+			if (order == null) {
+				throw new WebApplicationException(Status.NOT_FOUND);
+			}
+			
+			List<LineItem> items = new ArrayList<LineItem>();
+			long itemCount = 0;
+			if (order.getLineitems() != null) {
+				items.addAll(order.getLineitems());
+			}
+			Collections.sort(items, new Comparator<LineItem>() {
+				public int compare(LineItem a, LineItem b) {
+					return a.getProductId() < b.getProductId() ? -1 : (a.getProductId() == b.getProductId() ? 0 : 1);
+				}
+			});
+			JSONArray lines = new JSONArray();
+			for (LineItem item : items) {
+				itemCount += item.getQuantity();
+				JSONObject line = new JSONObject();
+				line.put("productId", item.getProductId());
+				line.put("name", item.getProduct().getName());
+				line.put("quantity", item.getQuantity());
+				line.put("unitPrice", item.getProduct().getPrice());
+				line.put("amount", item.getAmount());
+				lines.add(line);
+			}
+			
+			JSONObject customerData = new JSONObject();
+			customerData.put("name", customer.getName());
+			if (customer.getAddress() != null) {
+				customerData.put("city", customer.getAddress().getCity());
+				customerData.put("country", customer.getAddress().getCountry());
+			}
+			
+			JSONObject summary = new JSONObject();
+			summary.put("orderId", order.getOrderId());
+			summary.put("status", order.getStatus() == null ? null : order.getStatus().name());
+			summary.put("total", order.getTotal());
+			summary.put("submittedTime", order.getSubmittedTime() == null ? null
+					: new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS").format(order.getSubmittedTime()));
+			summary.put("lineCount", items.size());
+			summary.put("itemCount", itemCount);
+			summary.put("customer", customerData);
+			summary.put("lines", lines);
+			return Response.ok(summary).build();
+		} catch (WebApplicationException e) {
+			throw e;
+		} catch (CustomerDoesNotExistException e) {
+			throw new WebApplicationException(Status.NOT_FOUND);
+		} catch (GeneralPersistenceException e) {
+			throw new WebApplicationException(e);
+		}
 	}
 
 	@GET

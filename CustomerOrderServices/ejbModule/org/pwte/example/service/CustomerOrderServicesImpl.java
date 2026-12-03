@@ -12,6 +12,7 @@ import javax.annotation.security.RolesAllowed;
 import javax.ejb.SessionContext;
 import javax.ejb.Stateless;
 import javax.persistence.EntityManager;
+import javax.persistence.NoResultException;
 import javax.persistence.PersistenceContext;
 import javax.persistence.Query;
 
@@ -266,7 +267,11 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		String user = ctx.getCallerPrincipal().getName();
 		Query query = em.createQuery("select c from AbstractCustomer c where c.user = :user");
 		query.setParameter("user", user);
-		return (AbstractCustomer)query.getSingleResult();
+		try {
+			return (AbstractCustomer)query.getSingleResult();
+		} catch (NoResultException e) {
+			throw new CustomerDoesNotExistException();
+		}
 	}
 	/*
 	private AbstractCustomer loadCustomer(int customerId) throws CustomerDoesNotExistException,GeneralPersistenceException {

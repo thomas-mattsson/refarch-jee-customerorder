@@ -752,6 +752,17 @@ public class CustomerOrderServicesImplTest {
     }
 
     @Test
+    public void loadCustomerOfAnUnknownUserThrowsCustomerDoesNotExist() throws Exception {
+        when(query.getSingleResult()).thenThrow(new javax.persistence.NoResultException());
+        try {
+            service.loadCustomer();
+            fail();
+        } catch (org.pwte.example.exception.CustomerDoesNotExistException expected) {
+            // expected
+        }
+    }
+
+    @Test
     public void loadCustomerHistoryReturnsTheOrdersOfTheCustomer() throws Exception {
         Set<Order> orders = new HashSet<Order>();
         orders.add(new Order());
