@@ -157,6 +157,24 @@ public class CustomerOrderServicesImpl implements CustomerOrderServices {
 		existingOpenOrder.setStatus(Order.Status.SUBMITTED);
 		existingOpenOrder.setSubmittedTime(new Date());
 		customer.setOpenOrder(null);
+		applyDiscount(customer, existingOpenOrder);
+	}
+
+	/** Reduces the total of the order by the discount of the customer, rounded to 2 places half up. */
+	private void applyDiscount(AbstractCustomer customer, Order order) {
+		BigDecimal total = order.getTotal();
+		BigDecimal rate = discountRate(customer, total);
+		if(rate.signum() == 0) return;
+		order.setTotal(total.multiply(BigDecimal.ONE.subtract(rate)).setScale(2, BigDecimal.ROUND_HALF_UP));
+	}
+
+	private BigDecimal discountRate(AbstractCustomer customer, BigDecimal total) {
+		if(total == null) return BigDecimal.ZERO;
+		if(customer instanceof BusinessCustomer && ((BusinessCustomer)customer).isVolumeDiscount()
+				&& total.compareTo(new BigDecimal("100.00")) >= 0) return new BigDecimal("0.10");
+		if(customer instanceof ResidentialCustomer && ((ResidentialCustomer)customer).isFrequentCustomer()
+				&& total.compareTo(new BigDecimal("50.00")) >= 0) return new BigDecimal("0.05");
+		return BigDecimal.ZERO;
 	}
 
 	
