@@ -29,3 +29,7 @@ CustomerOrderServices/build/*
 CustomerOrderServicesTest/WebContent/WEB-INF/classes/*
 CustomerOrderServicesWeb/WebContent/WEB-INF/classes/*
 target
+
+# Experiment: Bob and harness state (also excluded in every run folder through .git/info/exclude)
+.bob/
+.headroom/
